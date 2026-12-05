@@ -161,8 +161,9 @@ class FeatureUnifiedBattery:
         if not r:
             return {"level": -1, "charging": False, "connected": False}
 
-        status = r[4]
-        level = r[5]
+        # Response format: [report_id, dev_idx, feat_idx, fn+sw, LEVEL, STATUS, ...]
+        level = r[4]        # Byte 4 = battery percentage (0-100)
+        status = r[5]       # Byte 5 = status flags
 
         charging = bool(status & 0x01)
         connected = level >= 0 and level <= 100
