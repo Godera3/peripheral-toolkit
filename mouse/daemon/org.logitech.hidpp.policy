@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+"http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<policyconfig>
+  <vendor>Logitech HIDPP</vendor>
+  <vendor_url>https://github.com/Godera3/peripheral-toolkit</vendor_url>
+  <icon_name>input-mouse-symbolic</icon_name>
+
+  <action id="org.logitech.hidpp.daemon">
+    <description>Control Logitech HID++ devices (DPI, polling rate, buttons, profiles)</description>
+    <message>Authentication is required to control Logitech mouse settings</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>yes</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.imply">org.freedesktop.policykit.modify-system</annotate>
+  </action>
+
+  <action id="org.logitech.hidpp.daemon.dpi">
+    <description>Change mouse DPI</description>
+    <message>Authentication is required to change mouse DPI</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>yes</allow_active>
+    </defaults>
+  </action>
+
+  <action id="org.logitech.hidpp.daemon.polling_rate">
+    <description>Change mouse polling rate</description>
+    <message>Authentication is required to change mouse polling rate</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>yes</allow_active>
+    </defaults>
+  </action>
+
+  <action id="org.logitech.hidpp.daemon.buttons">
+    <description>Remap mouse buttons</description>
+    <message>Authentication is required to remap mouse buttons</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>yes</allow_active>
+    </defaults>
+  </action>
+
+  <action id="org.logitech.hidpp.daemon.profiles">
+    <description>Switch mouse onboard profiles</description>
+    <message>Authentication is required to switch mouse profiles</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>yes</allow_active>
+    </defaults>
+  </action>
+</policyconfig>

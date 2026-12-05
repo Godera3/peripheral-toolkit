@@ -1,0 +1,25 @@
+[Unit]
+Description=Logitech HID++ Daemon
+Documentation=man:hidpp-daemon(1)
+After=systemd-udev-settle.service
+Wants=systemd-udev-settle.service
+
+[Service]
+Type=dbus
+BusName=org.logitech.HIDPPDaemon
+ExecStart=/usr/bin/python3 /opt/hidpp-daemon/hidpp_daemon.py
+Restart=on-failure
+RestartSec=3
+StandardOutput=journal
+StandardError=journal
+
+# Security hardening
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+DeviceAllow=/dev/hidraw3 rw
+DevicePolicy=closed
+
+[Install]
+WantedBy=multi-user.target
