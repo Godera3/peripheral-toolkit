@@ -4,7 +4,7 @@ This guide shows you how to use your headset commands on Linux.
 
 **Important first step:** Before running any of the commands below, you must be inside the project folder. Open your terminal and type this first:
 
-    cd ~/Desktop/peripheral-toolkit/headset
+    cd ~/Desktop/Reverse-Engineering-Workspaces/Peripherals/Gaming-Peripheral-Controllers/headset
 
 ---
 
