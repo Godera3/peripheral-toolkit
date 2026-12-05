@@ -53,11 +53,6 @@
         "step": 1,
         "description": "Device Product ID (decimal)"
     },
-    "control-panel-command": {
-        "type": "entry",
-        "default": "/usr/bin/python3 /home/gabriel/Desktop/Reverse-Engineering-Workspaces/Peripherals/Gaming-Peripheral-Controllers/headset/frontend/main_window.py",
-        "description": "Control Panel Command"
-    },
     "enable-notifications": {
         "type": "switch",
         "default": true,

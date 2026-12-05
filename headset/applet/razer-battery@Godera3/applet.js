@@ -30,7 +30,7 @@ RazerBatteryApplet.prototype = {
         this.settings.bindProperty(Settings.BindingDirection.IN, "show-charging-icon", "showChargingIcon", this._onSettingsChanged, null);
         this.settings.bindProperty(Settings.BindingDirection.IN, "device-vid", "deviceVid", this._onSettingsChanged, null);
         this.settings.bindProperty(Settings.BindingDirection.IN, "device-pid", "devicePid", this._onSettingsChanged, null);
-        this.settings.bindProperty(Settings.BindingDirection.IN, "control-panel-command", "controlPanelCommand", this._onSettingsChanged, null);
+
         this.settings.bindProperty(Settings.BindingDirection.IN, "enable-notifications", "enableNotifications", this._onSettingsChanged, null);
         this.settings.bindProperty(Settings.BindingDirection.IN, "notification-thresholds", "notificationThresholds", this._onSettingsChanged, null);
 
@@ -70,10 +70,6 @@ RazerBatteryApplet.prototype = {
         });
         this.menu.addMenuItem(this._refreshItem);
 
-        this._guiItem = new PopupMenu.PopupMenuItem(_("Open Control Panel"));
-        this._guiItem.connect('activate', () => this._launchControlPanel());
-        this.menu.addMenuItem(this._guiItem);
-
         this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
 
         this._settingsItem = new PopupMenu.PopupMenuItem(_("Settings"));
@@ -86,17 +82,6 @@ RazerBatteryApplet.prototype = {
             Mainloop.source_remove(this._timeout);
         }
         this._updateBattery();
-    },
-
-    _launchControlPanel: function() {
-        try {
-            let cmd = this.controlPanelCommand && this.controlPanelCommand.trim() 
-                ? this.controlPanelCommand 
-                : "/usr/bin/python3 /home/gabriel/Desktop/Reverse-Engineering-Workspaces/Peripherals/Gaming-Peripheral-Controllers/headset/frontend/main_window.py";
-            Util.spawnCommandLine(cmd);
-        } catch (e) {
-            global.logError("Razer Battery: Failed to launch control panel: " + e);
-        }
     },
 
     _openSettings: function() {
@@ -263,16 +248,7 @@ RazerBatteryApplet.prototype = {
     },
 
     on_applet_clicked: function(event) {
-        let clickCount = 1;
-        if (typeof event.get_click_count === 'function') {
-            clickCount = event.get_click_count();
-        }
-        global.log("Razer Battery: on_applet_clicked click_count=" + clickCount);
-        if (clickCount >= 2) {
-            this._launchControlPanel();
-        } else {
-            this.menu.toggle();
-        }
+        this.menu.toggle();
     },
 
     on_applet_removed_from_panel: function() {
