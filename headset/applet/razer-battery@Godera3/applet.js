@@ -1,6 +1,6 @@
 const Applet = imports.ui.applet;
-const Clutter = imports.gi.Clutter;
 const GLib = imports.gi.GLib;
+const Clutter = imports.gi.Clutter;
 const Gio = imports.gi.Gio;
 const Mainloop = imports.mainloop;
 const PopupMenu = imports.ui.popupMenu;
@@ -46,16 +46,6 @@ RazerBatteryApplet.prototype = {
         this.set_applet_tooltip(_("Razer Barracuda\nDisconnected"));
 
         this._updateBattery();
-
-        // Connect to button-press-event for reliable double-click detection
-        this.actor.connect('button-press-event', (actor, event) => {
-            if (event.get_click_count() >= 2) {
-                global.log("Razer Battery: button-press-event double-click detected");
-                this._launchGUI();
-                return Clutter.EVENT_STOP;
-            }
-            return Clutter.EVENT_PROPAGATE;
-        });
     },
 
     _buildMenu: function() {
@@ -75,6 +65,7 @@ RazerBatteryApplet.prototype = {
 
         this._refreshItem = new PopupMenu.PopupMenuItem(_("Refresh Now"));
         this._refreshItem.connect('activate', () => {
+            this._batteryBasePath = null;  // Force re-discovery
             this._updateBattery();
         });
         this.menu.addMenuItem(this._refreshItem);
@@ -271,19 +262,16 @@ RazerBatteryApplet.prototype = {
         }
     },
 
-    // Double-click handled via button-press-event in _init; this is kept for compatibility but does nothing
     on_applet_clicked: function(event) {
-        // Intentionally empty - double-click detection is via button-press-event
-        // Single click toggles menu via default Applet behavior
-    },
-
-    _launchGUI: function() {
-        global.log("Razer Battery: _launchGUI called");
-        try {
-            Util.spawnCommandLine("/usr/bin/python3 /home/gabriel/Desktop/Reverse-Engineering-Workspaces/Peripherals/Gaming-Peripheral-Controllers/headset/frontend/main_window.py");
-            global.log("Razer Battery: spawnCommandLine executed");
-        } catch (e) {
-            global.logError("Razer Battery: Failed to launch GUI: " + e);
+        let clickCount = 1;
+        if (typeof event.get_click_count === 'function') {
+            clickCount = event.get_click_count();
+        }
+        global.log("Razer Battery: on_applet_clicked click_count=" + clickCount);
+        if (clickCount >= 2) {
+            this._launchControlPanel();
+        } else {
+            this.menu.toggle();
         }
     },
 

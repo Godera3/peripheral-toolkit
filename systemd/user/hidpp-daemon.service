@@ -1,0 +1,15 @@
+[Unit]
+Description=Logitech HID++ Daemon (D-Bus API)
+After=graphical-session.target
+
+[Service]
+Type=dbus
+BusName=com.logitech.HIDppDaemon
+ExecStart=/usr/bin/python3 /home/gabriel/Desktop/Reverse-Engineering-Workspaces/Peripherals/Gaming-Peripheral-Controllers/mouse/daemon/hidpp_daemon.py
+Restart=on-failure
+RestartSec=2
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=default.target

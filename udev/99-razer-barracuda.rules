@@ -1,0 +1,2 @@
+# Razer Barracuda X Chroma (USB dongle) - allow plugdev group access
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1532", ATTRS{idProduct}=="0574", GROUP="plugdev", MODE="0660"

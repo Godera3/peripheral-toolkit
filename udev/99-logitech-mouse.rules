@@ -1,0 +1,2 @@
+# Logitech G Pro X 2 SE (HID++ device) - allow plugdev group access
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="046d", ATTRS{idProduct}=="c547", GROUP="plugdev", MODE="0660"

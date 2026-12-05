@@ -17,9 +17,9 @@ import dbus.mainloop.glib
 from gi.repository import GLib
 
 # ─── Constants ─────────────────────────────────────────────────────────────
-DBUS_NAME = "org.logitech.HIDPPDaemon"
-DBUS_PATH = "/org/logitech/HIDPPDaemon"
-DBUS_INTERFACE = "org.logitech.HIDPPDaemon"
+DBUS_NAME = "com.logitech.HIDppDaemon"
+DBUS_PATH = "/com/logitech/HIDppDaemon"
+DBUS_INTERFACE = "com.logitech.HIDppDaemon"
 
 HIDRAW_PATH = "/dev/hidraw3"
 DEVICE_INDEX = 1
@@ -337,8 +337,11 @@ class HIDPPDaemon:
         ok = self.set_dpi_raw(dpi, lod)
 
         # Restore original mode
-        if self.profiles.get_mode() != 1:
-            self.set_onboard_mode()
+        if original_mode != self.profiles.get_mode():
+            if original_mode == 1:
+                self.set_onboard_mode()
+            elif original_mode == 2:
+                self.set_host_mode()
 
         return ok
 
@@ -390,7 +393,7 @@ class HIDPPDaemon:
 class HIDPPDBusService(dbus.service.Object):
     def __init__(self, daemon):
         self.daemon = daemon
-        bus = dbus.SystemBus()
+        bus = dbus.SessionBus()
         bus.request_name(DBUS_NAME, dbus.bus.NAME_FLAG_DO_NOT_QUEUE)
         dbus.service.Object.__init__(self, bus, DBUS_PATH)
 
@@ -438,6 +441,12 @@ class HIDPPDBusService(dbus.service.Object):
     def GetDeviceInfo(self):
         return self.daemon.get_device_info()
 
+    @dbus.service.method(DBUS_INTERFACE, in_signature='ii', out_signature='b')
+    def SetDPIPersistent(self, dpi: int, lod: int):
+        """Set DPI and keep mouse in host mode for persistence."""
+        self.daemon.set_host_mode()
+        return self.daemon.set_dpi_raw(dpi, lod)
+
     @dbus.service.signal(DBUS_INTERFACE, signature='a{sv}')
     def BatteryChanged(self, data):
         pass
@@ -471,6 +480,10 @@ def main():
         log.error("Failed to connect to device")
         sys.exit(1)
 
+    # Start in host mode for persistent DPI
+    daemon.set_host_mode()
+    log.info(f"Daemon mode: {daemon.get_mode()}")
+
     service = HIDPPDBusService(daemon)
 
     def broadcast_battery():
@@ -483,7 +496,7 @@ def main():
 
     GLib.timeout_add_seconds(30, broadcast_battery)
 
-    log.info("HIDPP Daemon running on system bus")
+    log.info("HIDPP Daemon running on session bus")
     loop = GLib.MainLoop()
     try:
         loop.run()

@@ -1,0 +1,5 @@
+[D-BUS Service]
+Name=com.logitech.HIDppDaemon
+Exec=/usr/bin/python3 /home/gabriel/Desktop/Reverse-Engineering-Workspaces/Peripherals/Gaming-Peripheral-Controllers/mouse/daemon/hidpp_daemon.py
+User=gabriel
+SystemdService=hidpp-daemon.service
