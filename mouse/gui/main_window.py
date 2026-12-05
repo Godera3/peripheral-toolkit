@@ -294,8 +294,13 @@ class DBusClient(QObject):
         if reply.isError():
             self.error.emit(f"{watcher.methodName()}: {reply.error().message()}")
             return
-        if reply.count() > 0:
-            callback(reply.argumentAt(0))
+        # Try to get argument directly
+        try:
+            val = reply.argumentAt(0)
+            if val is not None:
+                callback(val)
+        except Exception:
+            pass
 
     def call_sync(self, method: str, *args):
         if not self.iface:
