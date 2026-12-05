@@ -94,7 +94,7 @@ LogitechBatteryApplet.prototype = {
     },
 
     _launchControlPanel: function() {
-        this._showNotification(_("Logitech Mouse RE"), _("HID++ tool coming soon — check menu later"));
+        this._launchGUI();
     },
 
     _openSettings: function() {
@@ -350,7 +350,22 @@ LogitechBatteryApplet.prototype = {
     },
 
     on_applet_clicked: function(event) {
-        this.menu.toggle();
+        // Single click: toggle menu
+        if (event.get_click_count() == 1) {
+            this.menu.toggle();
+        }
+        // Double click: open GUI
+        else if (event.get_click_count() == 2) {
+            this._launchGUI();
+        }
+    },
+
+    _launchGUI: function() {
+        try {
+            Util.spawnCommandLine("python3 /opt/hidpp-gui/main_window.py");
+        } catch (e) {
+            global.logError("Logitech Battery: Failed to launch GUI: " + e);
+        }
     },
 
     on_applet_removed_from_panel: function() {

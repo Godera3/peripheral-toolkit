@@ -1,4 +1,5 @@
 const Applet = imports.ui.applet;
+const Clutter = imports.gi.Clutter;
 const GLib = imports.gi.GLib;
 const Gio = imports.gi.Gio;
 const Mainloop = imports.mainloop;
@@ -41,10 +42,20 @@ RazerBatteryApplet.prototype = {
         this.menuManager.addMenu(this.menu);
 
         this._buildMenu();
-        this._updateIconAndLabel("--%", false, false);
+        this._updateIconAndLabel("--%", false, false, 1);
         this.set_applet_tooltip(_("Razer Barracuda\nDisconnected"));
 
         this._updateBattery();
+
+        // Connect to button-press-event for reliable double-click detection
+        this.actor.connect('button-press-event', (actor, event) => {
+            if (event.get_click_count() >= 2) {
+                global.log("Razer Battery: button-press-event double-click detected");
+                this._launchGUI();
+                return Clutter.EVENT_STOP;
+            }
+            return Clutter.EVENT_PROPAGATE;
+        });
     },
 
     _buildMenu: function() {
@@ -63,7 +74,9 @@ RazerBatteryApplet.prototype = {
         this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
 
         this._refreshItem = new PopupMenu.PopupMenuItem(_("Refresh Now"));
-        this._refreshItem.connect('activate', () => this._updateBattery());
+        this._refreshItem.connect('activate', () => {
+            this._updateBattery();
+        });
         this.menu.addMenuItem(this._refreshItem);
 
         this._guiItem = new PopupMenu.PopupMenuItem(_("Open Control Panel"));
@@ -86,20 +99,18 @@ RazerBatteryApplet.prototype = {
 
     _launchControlPanel: function() {
         try {
-            if (this.controlPanelCommand && this.controlPanelCommand.trim()) {
-                Util.spawnCommandLine(this.controlPanelCommand);
-            } else {
-                this._showNotification(_("Error"), _("Control panel command not configured"));
-            }
+            let cmd = this.controlPanelCommand && this.controlPanelCommand.trim() 
+                ? this.controlPanelCommand 
+                : "/usr/bin/python3 /home/gabriel/Desktop/Reverse-Engineering-Workspaces/Peripherals/Gaming-Peripheral-Controllers/headset/frontend/main_window.py";
+            Util.spawnCommandLine(cmd);
         } catch (e) {
             global.logError("Razer Battery: Failed to launch control panel: " + e);
-            this._showNotification(_("Error"), _("Failed to launch control panel"));
         }
     },
 
     _openSettings: function() {
         try {
-            Util.spawnCommandLine("cinnamon-settings applets " + UUID);
+            Util.spawnCommandLine("cinnamon-settings applets razer-battery@Godera3");
         } catch (e) {
             global.logError("Razer Battery: Failed to open settings: " + e);
         }
@@ -111,7 +122,7 @@ RazerBatteryApplet.prototype = {
             this._timeout = null;
         }
 
-        let scriptPath = APPLET_DIR + "/../cli/barracuda.py";
+        let scriptPath = APPLET_DIR + "/cli/barracuda.py";
         let argv = ["/usr/bin/python3", scriptPath, "battery", "--json"];
 
         try {
@@ -159,6 +170,7 @@ RazerBatteryApplet.prototype = {
             let level = data.level;
             let charging = data.charging || false;
             let connected = data.connected || false;
+            let linkState = data.link_state || 1;  // 1 = dongle, 0 = Bluetooth
 
             if (!connected || level < 0) {
                 this._setDisconnectedState(_("Headset off or disconnected"));
@@ -167,9 +179,12 @@ RazerBatteryApplet.prototype = {
 
             level = Math.max(0, Math.min(100, level));
 
-            this._updateIconAndLabel(level + "%", charging, connected);
+            // Status label: "Discharging" on dongle, "Charging" only on Bluetooth
+            let statusText = (linkState === 0 && charging) ? _("Charging") : _("Discharging");
+
+            this._updateIconAndLabel(level + "%", charging, connected, linkState);
             this._batteryLabel.label.set_text(_("Battery: ") + level + "%");
-            this._statusLabel.label.set_text(_("Status: ") + (charging ? _("Charging") : _("Discharging")));
+            this._statusLabel.label.set_text(_("Status: ") + statusText);
 
             this._checkNotifications(level);
 
@@ -179,31 +194,23 @@ RazerBatteryApplet.prototype = {
         }
     },
 
-    _updateIconAndLabel: function(text, charging, connected) {
+    _updateIconAndLabel: function(text, charging, connected, linkState) {
+        let level = parseInt(text.replace("%", "")) || 0;
         if (!this.showPercentage) {
             text = "";
         }
         this.set_applet_label(text);
 
-        let tooltip = _("Razer Barracuda\nBattery: ") + text.replace("%", "") + "%";
-        if (charging) {
+        let tooltip = _("Razer Barracuda\nBattery: ") + level + "%";
+        if (charging && linkState === 0) {
             tooltip += " ⚡";
         }
         this.set_applet_tooltip(tooltip);
 
-        if (charging && this.showChargingIcon) {
-            this.set_applet_icon_symbolic_name("battery-full-charging-symbolic");
-        } else if (connected) {
-            let level = parseInt(text.replace("%", "")) || 0;
-            if (level < 20) {
-                this.set_applet_icon_symbolic_name("battery-caution-symbolic");
-            } else if (level < 50) {
-                this.set_applet_icon_symbolic_name("battery-low-symbolic");
-            } else if (level < 80) {
-                this.set_applet_icon_symbolic_name("battery-good-symbolic");
-            } else {
-                this.set_applet_icon_symbolic_name("battery-full-symbolic");
-            }
+        // Always show headset icon (audio-headset-symbolic) when connected
+        // Never show battery icons
+        if (!connected) {
+            this.set_applet_icon_symbolic_name("audio-headset-symbolic");
         } else {
             this.set_applet_icon_symbolic_name("audio-headset-symbolic");
         }
@@ -212,7 +219,7 @@ RazerBatteryApplet.prototype = {
         if (labelActor) {
             if (!connected) {
                 labelActor.set_style("color: #888888;");
-            } else if (charging) {
+            } else if (charging && linkState === 0) {
                 labelActor.set_style("color: #8ae234; font-weight: bold;");
             } else if (level < this.lowThreshold) {
                 labelActor.set_style("color: #ff5555; font-weight: bold;");
@@ -225,7 +232,7 @@ RazerBatteryApplet.prototype = {
     },
 
     _setDisconnectedState: function(reason) {
-        this._updateIconAndLabel("--%", false, false);
+        this._updateIconAndLabel("--%", false, false, 1);
         this._batteryLabel.label.set_text(_("Battery: ") + reason);
         this._statusLabel.label.set_text(_("Status: Disconnected"));
         this.set_applet_tooltip(_("Razer Barracuda\n") + reason);
@@ -264,8 +271,20 @@ RazerBatteryApplet.prototype = {
         }
     },
 
+    // Double-click handled via button-press-event in _init; this is kept for compatibility but does nothing
     on_applet_clicked: function(event) {
-        this.menu.toggle();
+        // Intentionally empty - double-click detection is via button-press-event
+        // Single click toggles menu via default Applet behavior
+    },
+
+    _launchGUI: function() {
+        global.log("Razer Battery: _launchGUI called");
+        try {
+            Util.spawnCommandLine("/usr/bin/python3 /home/gabriel/Desktop/Reverse-Engineering-Workspaces/Peripherals/Gaming-Peripheral-Controllers/headset/frontend/main_window.py");
+            global.log("Razer Battery: spawnCommandLine executed");
+        } catch (e) {
+            global.logError("Razer Battery: Failed to launch GUI: " + e);
+        }
     },
 
     on_applet_removed_from_panel: function() {

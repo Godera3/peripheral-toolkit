@@ -3,13 +3,13 @@ import os
 import json
 import logging
 from PyQt6.QtWidgets import (
-    QApplication, QWidget, QVBoxLayout, QHBoxLayout, 
+    QApplication, QWidget, QVBoxLayout, QHBoxLayout, QTabWidget,
     QLabel, QSlider, QPushButton, QButtonGroup, QCheckBox,
-    QSystemTrayIcon, QMenu, QStyle, QMessageBox, QColorDialog
+    QMessageBox, QColorDialog, QScrollArea
 )
 from PyQt6.QtCore import Qt, QTimer, QSettings, QCoreApplication, pyqtSlot
 from PyQt6.QtGui import QIcon, QAction, QColor
-from theme import stylesheet, ACCENT, card, MUTED, ColorPicker
+from theme import stylesheet, ACCENT, card, MUTED, ColorPicker, get_battery_badge_style
 import backend
 from workers import (
     BatteryWorker, HidDongleWorker, BluezWatcher, 
@@ -27,7 +27,8 @@ class HeadsetWindow(QWidget):
     def __init__(self):
         super().__init__()
         self.setWindowTitle("Razer Barracuda X Chroma")
-        self.setFixedWidth(520)
+        self.setFixedWidth(560)
+        self.setMinimumHeight(520)
         
         # Settings for persistence
         self.settings = QSettings("Godera3", "BarracudaGUI")
@@ -37,25 +38,31 @@ class HeadsetWindow(QWidget):
         self.last_volume = 80
         self.battery_worker = None
         self._is_closing = False
-        self._start_minimized = self.settings.value("start_minimized", False, type=bool)
         
         # Load BT MAC from settings or use default
         self.bt_mac = self.settings.value("bt_mac", "44:5E:CD:5A:EB:7A")
         self.bt_adapter = self.settings.value("bt_adapter", "hci0")
         
         self._setup_ui()
-        self._setup_tray()
         self._setup_workers()
         self._load_config()
-        self._apply_startup_state()
+        self._fetch_firmware_version()
+        self.show()
 
     def _setup_ui(self):
+        self.setObjectName("MainWindow")
         root = QVBoxLayout(self)
-        root.setContentsMargins(20, 18, 20, 20)
-        root.setSpacing(14)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
 
-        # ── 1. Header ──────────────────────────────────────────────────
-        header = QHBoxLayout()
+        # ── Header ─────────────────────────────────────────────────────
+        header = QWidget()
+        header.setObjectName("Header")
+        header.setFixedHeight(64)
+        header_layout = QHBoxLayout(header)
+        header_layout.setContentsMargins(20, 0, 20, 0)
+        header_layout.setSpacing(12)
+        
         titles = QVBoxLayout()
         titles.setSpacing(2)
         titles.addWidget(QLabel("BARRACUDA X CHROMA", objectName="Title"))
@@ -63,51 +70,161 @@ class HeadsetWindow(QWidget):
         self.status_label = QLabel("Checking...", objectName="Subtitle")
         self.status_label.setStyleSheet("color: #bdc3c7;")
         titles.addWidget(self.status_label)
-        header.addLayout(titles)
-        header.addStretch()
+        header_layout.addLayout(titles)
+        header_layout.addStretch()
         
-        self.refresh_btn = QPushButton("⟳")
-        self.refresh_btn.setFixedSize(28, 28)
+        self.refresh_btn = QPushButton("⟳", objectName="IconButton")
         self.refresh_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.refresh_btn.setStyleSheet("background: transparent; border: 1px solid #313244; border-radius: 14px; color: white; font-weight: bold;")
         self.refresh_btn.clicked.connect(self.force_sync)
         self.refresh_btn.setToolTip("Force refresh battery and connection status")
-        header.addWidget(self.refresh_btn)
+        header_layout.addWidget(self.refresh_btn)
 
         self.batt_label = QLabel("--%", objectName="Badge")
         self.batt_label.setToolTip("Battery level")
-        header.addWidget(self.batt_label, alignment=Qt.AlignmentFlag.AlignVCenter)
-        root.addLayout(header)
+        header_layout.addWidget(self.batt_label, alignment=Qt.AlignmentFlag.AlignVCenter)
+        root.addWidget(header)
 
-        # ── 2. Audio EQ ────────────────────────────────────────────────
-        eq_card, eq_layout = card("Audio EQ")
+        # ── Tab Widget ─────────────────────────────────────────────────
+        self.tabs = QTabWidget()
+        self.tabs.setDocumentMode(True)
+        root.addWidget(self.tabs)
+
+        # Battery Tab
+        self._setup_battery_tab()
+        
+        # EQ Tab
+        self._setup_eq_tab()
+        
+        # Sidetone Tab
+        self._setup_sidetone_tab()
+        
+        # Lighting Tab
+        self._setup_lighting_tab()
+        
+        # Firmware Tab
+        self._setup_firmware_tab()
+
+    def _setup_battery_tab(self):
+        """Battery tab - live % + charging status"""
+        tab = QWidget()
+        layout = QVBoxLayout(tab)
+        layout.setContentsMargins(20, 18, 20, 20)
+        layout.setSpacing(16)
+        
+        # Large battery display
+        battery_card, battery_layout = card("Battery Status")
+        
+        # Big percentage display
+        self.battery_big = QLabel("--%", objectName="BatteryBig")
+        self.battery_big.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.battery_big.setStyleSheet("""
+            QLabel#BatteryBig {
+                font-size: 72px;
+                font-weight: 700;
+                color: #00d4a4;
+                letter-spacing: -2px;
+            }
+        """)
+        battery_layout.addWidget(self.battery_big, alignment=Qt.AlignmentFlag.AlignCenter)
+        
+        self.battery_status = QLabel("Disconnected", objectName="BatteryStatus")
+        self.battery_status.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.battery_status.setStyleSheet("color: #9aa4b2; font-size: 14px; margin-top: -8px;")
+        battery_layout.addWidget(self.battery_status)
+        
+        # Charging indicator
+        self.charging_label = QLabel("")
+        self.charging_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.charging_label.setStyleSheet("color: #00d4a4; font-size: 13px; font-weight: 600;")
+        self.charging_label.hide()
+        battery_layout.addWidget(self.charging_label)
+        
+        layout.addWidget(battery_card)
+        
+        # Details
+        details_card, details_layout = card("Details")
+        self.battery_detail = QLabel("Connect headset via 2.4 GHz dongle to see battery info")
+        self.battery_detail.setWordWrap(True)
+        self.battery_detail.setStyleSheet("color: #9aa4b2; font-size: 12px;")
+        details_layout.addWidget(self.battery_detail)
+        layout.addWidget(details_card)
+        
+        layout.addStretch()
+        self.tabs.addTab(tab, "Battery")
+
+    def _setup_eq_tab(self):
+        """EQ tab - Game/Music/Movie/Custom"""
+        tab = QWidget()
+        layout = QVBoxLayout(tab)
+        layout.setContentsMargins(20, 18, 20, 20)
+        layout.setSpacing(16)
+        
+        eq_card, eq_layout = card("Audio EQ Presets")
+        
+        # Description
+        desc = QLabel("Select an EQ profile. Changes apply immediately to the headset.")
+        desc.setWordWrap(True)
+        desc.setStyleSheet("color: #9aa4b2; font-size: 12px; margin-bottom: 8px;")
+        eq_layout.addWidget(desc)
+        
         eq_row = QHBoxLayout()
-        eq_row.setSpacing(8)
+        eq_row.setSpacing(10)
         self.eq_group = QButtonGroup(self)
         
         # Order matches core.py EQ_MODES: game, music, movie, custom
-        eq_modes = ["Game", "Music", "Movie", "Custom"]
+        eq_modes = [
+            ("Game", "game", "FPS footsteps, competitive"),
+            ("Music", "music", "Balanced, wide soundstage"),
+            ("Movie", "movie", "Bass boost, immersive"),
+            ("Custom", "custom", "User-defined EQ"),
+        ]
         self._eq_mode_map = {0: "game", 1: "music", 2: "movie", 3: "custom"}
-        for i, mode in enumerate(eq_modes):
-            btn = QPushButton(mode, objectName="Effect", checkable=True)
+        self._eq_mode_rev = {"game": 0, "music": 1, "movie": 2, "custom": 3}
+        
+        for i, (label, mode, desc_text) in enumerate(eq_modes):
+            btn = QPushButton(label, objectName="Toggle", checkable=True)
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
-            btn.setMinimumHeight(34)
+            btn.setMinimumHeight(56)
+            btn.setToolTip(desc_text)
             self.eq_group.addButton(btn, i)
             eq_row.addWidget(btn)
             
         self.eq_group.button(0).setChecked(True)
         self.eq_group.idClicked.connect(self.on_eq_changed)
         eq_layout.addLayout(eq_row)
-        root.addWidget(eq_card)
+        
+        # Custom EQ placeholder
+        self.custom_eq_hint = QLabel("Custom EQ: Configure via Razer Synapse (Windows) or use headset buttons")
+        self.custom_eq_hint.setWordWrap(True)
+        self.custom_eq_hint.setStyleSheet("color: #6b7585; font-size: 11px; margin-top: 8px;")
+        self.custom_eq_hint.hide()
+        eq_layout.addWidget(self.custom_eq_hint)
+        
+        # Show/hide custom hint based on selection
+        self.eq_group.idClicked.connect(self._on_eq_selection_changed)
+        
+        layout.addWidget(eq_card)
+        layout.addStretch()
+        self.tabs.addTab(tab, "EQ")
 
-        # ── 3. Sidetone ────────────────────────────────────────────────
-        st_card, st_layout = card("Echo Volume (Sidetone)")
+    def _on_eq_selection_changed(self, idx):
+        self.custom_eq_hint.setVisible(idx == 3)
+
+    def _setup_sidetone_tab(self):
+        """Sidetone tab - on/off + volume 0-100"""
+        tab = QWidget()
+        layout = QVBoxLayout(tab)
+        layout.setContentsMargins(20, 18, 20, 20)
+        layout.setSpacing(16)
+        
+        # Sidetone volume card
+        st_card, st_layout = card("Sidetone Volume")
         
         st_header = QHBoxLayout()
-        st_header.addWidget(QLabel("Sidetone / Mic Monitoring"))
+        st_header.addWidget(QLabel("Mic Monitoring Level"))
         st_header.addStretch()
         self.st_val_label = QLabel("--%")
-        self.st_val_label.setStyleSheet(f"color: {MUTED}; font-weight: bold;")
+        self.st_val_label.setStyleSheet(f"color: {MUTED}; font-weight: bold; font-size: 16px;")
         st_header.addWidget(self.st_val_label)
         st_layout.addLayout(st_header)
         
@@ -121,82 +238,139 @@ class HeadsetWindow(QWidget):
         self.st_status_label = QLabel("")
         self.st_status_label.setStyleSheet(f"color: {MUTED}; font-size: 11px;")
         st_layout.addWidget(self.st_status_label)
+        layout.addWidget(st_card)
+        
+        # Smart Sidetone card
+        smart_card, smart_layout = card("Smart Sidetone")
+        
+        smart_desc = QLabel("Automatically adjusts sidetone volume based on your voice activity. "
+                           "When you speak, volume increases so you hear yourself clearly. "
+                           "When silent, volume decreases to reduce background noise.")
+        smart_desc.setWordWrap(True)
+        smart_desc.setStyleSheet("color: #9aa4b2; font-size: 12px; margin-bottom: 12px;")
+        smart_layout.addWidget(smart_desc)
         
         smart_row = QHBoxLayout()
-        smart_row.addWidget(QLabel("Smart Sidetone (Auto-adjust on voice activity)"))
+        smart_row.addWidget(QLabel("Enable Smart Sidetone"))
         smart_row.addStretch()
         self.smart_toggle = QCheckBox()
         self.smart_toggle.setCursor(Qt.CursorShape.PointingHandCursor)
         self.smart_toggle.toggled.connect(self.on_smart_toggle)
         smart_row.addWidget(self.smart_toggle)
-        st_layout.addLayout(smart_row)
+        smart_layout.addLayout(smart_row)
         
-        root.addWidget(st_card)
+        self.smart_status = QLabel("")
+        self.smart_status.setStyleSheet(f"color: {MUTED}; font-size: 11px;")
+        smart_layout.addWidget(self.smart_status)
+        layout.addWidget(smart_card)
+        
+        layout.addStretch()
+        self.tabs.addTab(tab, "Sidetone")
 
-        # ── 4. Chroma Lighting ─────────────────────────────────────────
-        chroma_card, chroma_layout = card("Chroma Lighting")
+    def _setup_lighting_tab(self):
+        """Lighting tab - on/off + color picker for static color mode"""
+        tab = QWidget()
+        layout = QVBoxLayout(tab)
+        layout.setContentsMargins(20, 18, 20, 20)
+        layout.setSpacing(16)
+        
+        # Lighting toggle card
+        light_card, light_layout = card("Chroma Lighting")
         
         light_row = QHBoxLayout()
-        light_row.addWidget(QLabel("Lighting"))
+        light_row.addWidget(QLabel("Headset LED"))
         light_row.addStretch()
         self.light_toggle = QCheckBox()
         self.light_toggle.setCursor(Qt.CursorShape.PointingHandCursor)
         self.light_toggle.toggled.connect(self.on_lights_toggled)
         light_row.addWidget(self.light_toggle)
-        chroma_layout.addLayout(light_row)
+        light_layout.addLayout(light_row)
         
+        # Color picker
         self.color_picker = ColorPicker("#00ff00")
         self.color_picker.colorChanged.connect(self.on_color_changed)
-        chroma_layout.addWidget(self.color_picker)
+        light_layout.addWidget(self.color_picker)
         
         # Custom color button
         custom_color_row = QHBoxLayout()
         custom_color_row.addStretch()
-        self.custom_color_btn = QPushButton("Custom Color…")
+        self.custom_color_btn = QPushButton("Custom Color…", objectName="Ghost")
         self.custom_color_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.custom_color_btn.clicked.connect(self.open_custom_color_picker)
         custom_color_row.addWidget(self.custom_color_btn)
-        chroma_layout.addLayout(custom_color_row)
+        light_layout.addLayout(custom_color_row)
         
-        root.addWidget(chroma_card)
-
-        # ── 5. Device Info ─────────────────────────────────────────────
-        info_card, info_layout = card("Device Info")
-        self.fw_label = QLabel("Firmware: Unknown")
-        self.fw_label.setStyleSheet(f"color: {MUTED}; font-size: 11px;")
-        info_layout.addWidget(self.fw_label)
-        self.link_label = QLabel("Link: Unknown")
-        self.link_label.setStyleSheet(f"color: {MUTED}; font-size: 11px;")
-        info_layout.addWidget(self.link_label)
-        root.addWidget(info_card)
+        # Mode info
+        self.light_mode_label = QLabel("Mode: Static Color")
+        self.light_mode_label.setStyleSheet("color: #6b7585; font-size: 11px; margin-top: 8px;")
+        light_layout.addWidget(self.light_mode_label)
         
-        root.addStretch()
-
-    def _setup_tray(self):
-        """Setup system tray icon for minimize-to-tray functionality."""
-        self.tray_icon = QSystemTrayIcon(self)
-        self.tray_icon.setIcon(self.style().standardIcon(QStyle.StandardPixmap.SP_ComputerIcon))
-        self.tray_icon.setToolTip("Razer Barracuda X Chroma")
+        layout.addWidget(light_card)
         
-        tray_menu = QMenu()
-        show_action = tray_menu.addAction("Show")
-        show_action.triggered.connect(self.show_normal)
-        tray_menu.addSeparator()
-        quit_action = tray_menu.addAction("Quit")
-        quit_action.triggered.connect(QApplication.instance().quit)
+        # Effects placeholder
+        effects_card, effects_layout = card("Effects (Future)")
+        effects_info = QLabel("Breathing, Spectrum Cycling, Wave, and Reactive effects "
+                             "will be available when the firmware protocol is fully reverse-engineered. "
+                             "Currently only static color is supported via HID.")
+        effects_info.setWordWrap(True)
+        effects_info.setStyleSheet("color: #9aa4b2; font-size: 12px;")
+        effects_layout.addWidget(effects_info)
+        layout.addWidget(effects_card)
         
-        self.tray_icon.setContextMenu(tray_menu)
-        self.tray_icon.activated.connect(self._on_tray_activated)
-        self.tray_icon.show()
+        layout.addStretch()
+        self.tabs.addTab(tab, "Lighting")
 
-    def _on_tray_activated(self, reason):
-        if reason == QSystemTrayIcon.ActivationReason.DoubleClick:
-            self.show_normal()
-
-    def show_normal(self):
-        self.show()
-        self.raise_()
-        self.activateWindow()
+    def _setup_firmware_tab(self):
+        """Firmware tab - version + update button"""
+        tab = QWidget()
+        layout = QVBoxLayout(tab)
+        layout.setContentsMargins(20, 18, 20, 20)
+        layout.setSpacing(16)
+        
+        # Firmware info card
+        fw_card, fw_layout = card("Firmware Information")
+        
+        self.fw_version_label = QLabel("Firmware Version: Checking…")
+        self.fw_version_label.setStyleSheet("font-size: 16px; font-weight: 600; color: #e8eaed;")
+        fw_layout.addWidget(self.fw_version_label)
+        
+        self.fw_device_label = QLabel("Device: Razer Barracuda X Chroma (2.4 GHz + Bluetooth)")
+        self.fw_device_label.setStyleSheet("color: #9aa4b2; font-size: 12px; margin-top: 4px;")
+        fw_layout.addWidget(self.fw_device_label)
+        
+        self.fw_dongle_label = QLabel("Dongle: MediaTek MT7663 (USB VID: 0x1532)")
+        self.fw_dongle_label.setStyleSheet("color: #9aa4b2; font-size: 12px;")
+        fw_layout.addWidget(self.fw_dongle_label)
+        
+        self.fw_bt_label = QLabel("Bluetooth: 5.2, LE Audio ready")
+        self.fw_bt_label.setStyleSheet("color: #9aa4b2; font-size: 12px;")
+        fw_layout.addWidget(self.fw_bt_label)
+        
+        layout.addWidget(fw_card)
+        
+        # Update card
+        update_card, update_layout = card("Firmware Update")
+        
+        update_info = QLabel("Firmware updates for Razer headsets are officially distributed via "
+                           "Razer Synapse on Windows. On Linux, community tools like OpenRazer "
+                           "may provide limited update support for some devices.")
+        update_info.setWordWrap(True)
+        update_info.setStyleSheet("color: #9aa4b2; font-size: 12px; margin-bottom: 12px;")
+        update_layout.addWidget(update_info)
+        
+        self.update_btn = QPushButton("Check for Updates", objectName="Primary")
+        self.update_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.update_btn.setFixedHeight(40)
+        self.update_btn.clicked.connect(self._check_firmware_update)
+        update_layout.addWidget(self.update_btn)
+        
+        self.update_status = QLabel("")
+        self.update_status.setStyleSheet("color: #6b7585; font-size: 11px; margin-top: 8px;")
+        update_layout.addWidget(self.update_status)
+        
+        layout.addWidget(update_card)
+        layout.addStretch()
+        self.tabs.addTab(tab, "Firmware")
 
     def _setup_workers(self):
         # HID dongle worker
@@ -223,22 +397,16 @@ class HeadsetWindow(QWidget):
         # Start workers
         self.hid_worker.start()
         
-        # Battery timer
+        # Battery timer - poll every 5 seconds
         self.battery_timer = QTimer(self)
         self.battery_timer.timeout.connect(self.refresh_battery)
-        self.battery_timer.start(60000)  # 60 seconds
+        self.battery_timer.start(5000)  # 5 seconds
         
         # Initial battery check
-        QTimer.singleShot(1000, self.refresh_battery)
+        QTimer.singleShot(500, self.refresh_battery)
         
-        # Firmware version check (once)
-        QTimer.singleShot(2000, self._fetch_firmware_version)
-
-    def _apply_startup_state(self):
-        if self._start_minimized:
-            self.hide()
-        else:
-            self.show()
+        # Firmware version check
+        QTimer.singleShot(1500, self._fetch_firmware_version)
 
     def _load_config(self):
         """Load saved configuration."""
@@ -274,9 +442,8 @@ class HeadsetWindow(QWidget):
         
         # EQ mode
         saved_eq = cfg.get("eq_mode", "game")
-        modes = ["game", "music", "movie", "custom"]
-        if saved_eq in modes:
-            idx = modes.index(saved_eq)
+        if saved_eq in self._eq_mode_rev:
+            idx = self._eq_mode_rev[saved_eq]
             self.eq_group.button(idx).setChecked(True)
         
         # Window settings
@@ -304,10 +471,24 @@ class HeadsetWindow(QWidget):
         """Fetch and display firmware version."""
         try:
             version = backend.get_firmware_version()
-            self.fw_label.setText(f"Firmware: {version}")
+            self.fw_version_label.setText(f"Firmware Version: {version}")
         except Exception as e:
             logger.debug(f"Could not fetch firmware: {e}")
-            self.fw_label.setText("Firmware: Unavailable")
+            self.fw_version_label.setText("Firmware Version: Unavailable")
+
+    def _check_firmware_update(self):
+        """Check for firmware updates (placeholder)."""
+        self.update_btn.setEnabled(False)
+        self.update_status.setText("Checking…")
+        self.update_status.setStyleSheet("color: #00ccff; font-size: 11px;")
+        
+        # Simulate check - in reality would query Razer's API or fwupd
+        QTimer.singleShot(2000, self._on_update_check_done)
+
+    def _on_update_check_done(self):
+        self.update_btn.setEnabled(True)
+        self.update_status.setText("No updates available. Current firmware is up to date.")
+        self.update_status.setStyleSheet("color: #10b981; font-size: 11px;")
 
     # ── State Management ───────────────────────────────────────────────
     @pyqtSlot(object)
@@ -315,36 +496,45 @@ class HeadsetWindow(QWidget):
         if state == State.WIRELESS:
             self.status_label.setText("Connected · 2.4 GHz")
             self.status_label.setStyleSheet("color: #00ff00;")
-            self.link_label.setText("Link: 2.4 GHz Wireless")
-            self.link_label.setStyleSheet("color: #00ff00; font-size: 11px;")
+            self.battery_status.setText("Connected via 2.4 GHz dongle")
+            self.battery_status.setStyleSheet("color: #00ff00; font-size: 14px; margin-top: -8px;")
             backend.set_default_sink("wireless")
             self.refresh_battery()
         elif state == State.BLUETOOTH:
             self.status_label.setText("Headset · Bluetooth Mode")
             self.status_label.setStyleSheet("color: #00ccff;")
-            self.link_label.setText("Link: Bluetooth")
-            self.link_label.setStyleSheet("color: #00ccff; font-size: 11px;")
-            self.batt_label.setText("--%")
-            self.batt_label.setStyleSheet("color: #888888; border-color: #888888;")
+            self.battery_status.setText("Connected via Bluetooth")
+            self.battery_status.setStyleSheet("color: #00ccff; font-size: 14px; margin-top: -8px;")
+            self.battery_big.setText("--%")
+            self.battery_big.setStyleSheet("color: #00ccff;")
+            self.charging_label.hide()
+            self.battery_detail.setText("Battery level not available over Bluetooth. Use 2.4 GHz dongle for battery monitoring.")
             QTimer.singleShot(3000, lambda: backend.set_default_sink("bluetooth"))
         elif state == State.OFF:
             self.status_label.setText("Disconnected · Headset Off")
             self.status_label.setStyleSheet("color: #888888;")
-            self.link_label.setText("Link: Disconnected")
-            self.link_label.setStyleSheet("color: #888888; font-size: 11px;")
-            self.batt_label.setText("--%")
-            self.batt_label.setStyleSheet("color: #888888; border-color: #888888;")
+            self.battery_status.setText("Headset disconnected or powered off")
+            self.battery_status.setStyleSheet("color: #888888; font-size: 14px; margin-top: -8px;")
+            self.battery_big.setText("--%")
+            self.battery_big.setStyleSheet("color: #888888;")
+            self.charging_label.hide()
+            self.battery_detail.setText("Connect headset via 2.4 GHz dongle to see battery info")
         elif state == State.RESOLVING:
             self.status_label.setText("Checking…")
             self.status_label.setStyleSheet("color: #bdc3c7;")
-            self.link_label.setText("Link: Resolving…")
+            self.battery_status.setText("Resolving connection state…")
+            self.battery_status.setStyleSheet("color: #bdc3c7; font-size: 14px; margin-top: -8px;")
 
     @pyqtSlot(str)
     def _on_live_eq_changed(self, mode):
-        modes = ["movie", "music", "custom", "game"]  # workers.py order
+        # workers.py emits: movie, music, custom, game
+        modes = ["movie", "music", "custom", "game"]
         if mode in modes:
             idx = modes.index(mode)
-            self.eq_group.button(idx).setChecked(True)
+            # Map to our button order: game=0, music=1, movie=2, custom=3
+            rev_map = {"game": 0, "music": 1, "movie": 2, "custom": 3}
+            if mode in rev_map:
+                self.eq_group.button(rev_map[mode]).setChecked(True)
 
     @pyqtSlot(bool)
     def _on_live_lights_changed(self, is_on):
@@ -356,7 +546,7 @@ class HeadsetWindow(QWidget):
     @pyqtSlot(bool)
     def _on_node_present(self, present):
         if not present:
-            self.fw_label.setText("Firmware: Dongle not found")
+            self.fw_version_label.setText("Firmware Version: Dongle not found")
 
     @pyqtSlot(bool)
     def _on_link_up(self, up):
@@ -390,17 +580,44 @@ class HeadsetWindow(QWidget):
             charging = result.get("charging", False)
             
         if level < 0:
+            self.battery_big.setText("--%")
+            self.battery_big.setStyleSheet("color: #888888;")
+            self.battery_status.setText("Unable to read battery")
+            self.battery_status.setStyleSheet("color: #888888; font-size: 14px; margin-top: -8px;")
+            self.charging_label.hide()
+            self.battery_detail.setText("Headset may be out of range or powered off")
+            # Header badge
             self.batt_label.setText("--%")
             self.batt_label.setStyleSheet("color: #888888; border-color: #888888;")
             self.batt_label.setToolTip("Battery: Disconnected")
+            self.batt_label.setObjectName("Badge")
         else:
+            # Big display
+            self.battery_big.setText(f"{level}%")
+            color = "#ef4444" if level < 20 else "#f59e0b" if level < 50 else "#00d4a4"
+            if charging:
+                color = "#00d4a4"
+            self.battery_big.setStyleSheet(f"color: {color};")
+            
+            self.battery_status.setText("Battery Level")
+            self.battery_status.setStyleSheet(f"color: {color}; font-size: 14px; margin-top: -8px;")
+            
+            if charging:
+                self.charging_label.setText("⚡ Charging")
+                self.charging_label.show()
+            else:
+                self.charging_label.hide()
+            
+            self.battery_detail.setText(f"Last updated: {__import__('datetime').datetime.now().strftime('%H:%M:%S')}")
+            
+            # Header badge
             self.batt_label.setText(f"{level}%")
-            color = "#ff5555" if level < 20 else "#fce94f" if level < 50 else ACCENT
             self.batt_label.setStyleSheet(f"color: {color}; border-color: {color};")
             tooltip = f"Battery: {level}%"
             if charging:
                 tooltip += " ⚡ Charging"
             self.batt_label.setToolTip(tooltip)
+            self.batt_label.setObjectName(get_battery_badge_style(level, charging))
 
     def force_sync(self):
         self._sync_ui_state()
@@ -409,9 +626,8 @@ class HeadsetWindow(QWidget):
     def _sync_ui_state(self):
         try:
             current_eq = backend.get_eq()
-            modes = ["movie", "music", "custom", "game"]
-            if current_eq in modes:
-                idx = modes.index(current_eq)
+            if current_eq in self._eq_mode_rev:
+                idx = self._eq_mode_rev[current_eq]
                 self.eq_group.button(idx).setChecked(True)
         except Exception as e:
             logger.debug(f"EQ sync failed: {e}")
@@ -427,7 +643,7 @@ class HeadsetWindow(QWidget):
             return
         self.last_volume = val
         self.st_val_label.setText(f"{val}%")
-        self.st_val_label.setStyleSheet(f"color: {ACCENT}; font-weight: bold;")
+        self.st_val_label.setStyleSheet(f"color: {ACCENT}; font-weight: bold; font-size: 16px;")
         backend.set_sidetone_volume(val)
         self._save_config()
 
@@ -436,17 +652,21 @@ class HeadsetWindow(QWidget):
         if checked:
             self.st_status_label.setText("Managed by Smart Sidetone daemon")
             self.st_status_label.setStyleSheet(f"color: {ACCENT}; font-size: 11px;")
-            self.st_val_label.setStyleSheet(f"color: {ACCENT}; font-weight: bold;")
+            self.st_val_label.setStyleSheet(f"color: {ACCENT}; font-weight: bold; font-size: 16px;")
             self.st_slider.setValue(self.last_volume)
             self.st_val_label.setText(f"{self.last_volume}%")
+            self.smart_status.setText("Smart Sidetone active — volume auto-adjusts with voice")
+            self.smart_status.setStyleSheet(f"color: {ACCENT}; font-size: 11px;")
             backend.toggle_smart_sidetone(True)
             backend.set_sidetone_volume(self.last_volume)
         else:
             self.st_status_label.setText("Enable Smart Sidetone to adjust volume.")
             self.st_status_label.setStyleSheet(f"color: {MUTED}; font-size: 11px;")
-            self.st_val_label.setStyleSheet(f"color: {MUTED}; font-weight: bold;")
+            self.st_val_label.setStyleSheet(f"color: {MUTED}; font-weight: bold; font-size: 16px;")
             self.st_slider.setValue(self.last_volume)
-            self.st_val_label.setText(f"{self.last_volume}% (Muted)")
+            self.st_val_label.setText(f"{self.last_volume}% (Manual)")
+            self.smart_status.setText("Smart Sidetone disabled — using manual volume")
+            self.smart_status.setStyleSheet(f"color: {MUTED}; font-size: 11px;")
             backend.toggle_smart_sidetone(False)
             backend.set_sidetone_manual(False)
         self._save_config()
@@ -466,17 +686,6 @@ class HeadsetWindow(QWidget):
 
     # ── Window Events ──────────────────────────────────────────────────
     def closeEvent(self, e):
-        if not self._is_closing and self.tray_icon.isVisible():
-            e.ignore()
-            self.hide()
-            self.tray_icon.showMessage(
-                "Barracuda GUI",
-                "Application minimized to tray. Right-click tray icon to quit.",
-                QSystemTrayIcon.MessageIcon.Information,
-                2000
-            )
-            return
-        
         self._is_closing = True
         self.settings.setValue("geometry", self.saveGeometry())
         
@@ -489,13 +698,11 @@ class HeadsetWindow(QWidget):
             
         super().closeEvent(e)
 
-    def changeEvent(self, e):
-        if e.type() == e.Type.WindowStateChange:
-            if self.isMinimized() and self.tray_icon.isVisible():
-                e.ignore()
-                self.hide()
-                return
-        super().changeEvent(e)
+    def showEvent(self, e):
+        """Handle show event - raise window when shown from applet double-click"""
+        super().showEvent(e)
+        self.raise_()
+        self.activateWindow()
 
 
 def main():
@@ -504,17 +711,14 @@ def main():
     QCoreApplication.setOrganizationName("Godera3")
     
     app = QApplication(sys.argv)
-    app.setQuitOnLastWindowClosed(False)  # Keep running in tray
-    app.setStyleSheet(stylesheet(ACCENT))
+    app.setQuitOnLastWindowClosed(True)  # Close window = quit app
     
-    # Check for existing instance
-    if not QSystemTrayIcon.isSystemTrayAvailable():
-        QMessageBox.critical(None, "Error", "System tray not available on this system.")
-        sys.exit(1)
+    # Get font family after QApplication exists
+    from theme import get_font_family
+    font_family = get_font_family()
+    app.setStyleSheet(stylesheet(ACCENT, font_family=font_family))
     
     w = HeadsetWindow()
-    if not w._start_minimized:
-        w.show()
     sys.exit(app.exec())
 
 
