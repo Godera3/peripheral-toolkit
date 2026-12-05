@@ -1,1 +1,46 @@
 /* Logitech Mouse Battery Applet Styles */
+
+.logitech-battery-applet {
+    /* Base applet styling */
+}
+
+.logitech-battery-applet .popup-menu-item {
+    padding: 4px 8px;
+}
+
+.logitech-battery-applet .popup-device-menu-item {
+    padding: 6px 10px;
+}
+
+.logitech-battery-applet .battery-critical {
+    color: #ff5555;
+    font-weight: bold;
+}
+
+.logitech-battery-applet .battery-low {
+    color: #fce94f;
+    font-weight: bold;
+}
+
+.logitech-battery-applet .battery-good {
+    color: #8ae234;
+}
+
+.logitech-battery-applet .battery-charging {
+    color: #8ae234;
+    font-weight: bold;
+}
+
+.logitech-battery-applet .battery-disconnected {
+    color: #888888;
+}
+
+.logitech-battery-applet .device-label {
+    font-weight: bold;
+    font-size: 1.1em;
+}
+
+.logitech-battery-applet .model-label {
+    font-size: 0.9em;
+    color: #aaaaaa;
+}

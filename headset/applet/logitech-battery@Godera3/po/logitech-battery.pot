@@ -1,0 +1,86 @@
+# Logitech Mouse Battery Applet translations
+# Copyright (C) 2026 Godera3
+# This file is distributed under the same license as the applet.
+#
+msgid ""
+msgstr ""
+"Project-Id-Version: Logitech Mouse Battery 2.0\n"
+"Report-Msgid-Bugs-To: \n"
+"POT-Creation-Date: 2026-12-05\n"
+"PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
+"Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
+"Language-Team: LANGUAGE <LL@li.org>\n"
+"Language: \n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+msgid "Logitech Mouse"
+msgstr ""
+
+msgid "Battery: --%"
+msgstr ""
+
+msgid "Status: Unknown"
+msgstr ""
+
+msgid "Refresh Now"
+msgstr ""
+
+msgid "Open Control Panel"
+msgstr ""
+
+msgid "Settings"
+msgstr ""
+
+msgid "Mouse not detected"
+msgstr ""
+
+msgid "Mouse turned off"
+msgstr ""
+
+msgid "Cannot read status"
+msgstr ""
+
+msgid "Cannot read capacity"
+msgstr ""
+
+msgid "Invalid data"
+msgstr ""
+
+msgid "Error reading battery"
+msgstr ""
+
+msgid "Charging"
+msgstr ""
+
+msgid "Discharging"
+msgstr ""
+
+msgid "Full"
+msgstr ""
+
+msgid "Disconnected"
+msgstr ""
+
+msgid "Logitech Mouse Battery Low"
+msgstr ""
+
+msgid "Battery at %d%%"
+msgstr ""
+
+msgid "Logitech Mouse Charging"
+msgstr ""
+
+msgid "Battery is now charging (%d%%)"
+msgstr ""
+
+msgid "Error"
+msgstr ""
+
+msgid "Control panel command not configured"
+msgstr ""
+
+msgid "Failed to launch control panel"
+msgstr ""

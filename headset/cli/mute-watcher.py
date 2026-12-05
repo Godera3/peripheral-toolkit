@@ -38,7 +38,7 @@ while True:
         while True:
             select.select([fd], [], [])
             d = os.read(fd, 64)
-            if len(d) >= 14 and d[0] == 0x02 and d[1] == 0x0a:
+            if len(d) >= 14 and d[0] == 0x02 and d[1] == 0x0a and d[10] == 0x55:
                 state = 1 if d[13] == 1 else 0
                 if state != last:
                     last = state

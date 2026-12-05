@@ -4,6 +4,7 @@ import glob
 import os
 import select
 import sys
+import logging
 
 from PyQt6.QtCore import QObject, QThread, QTimer, pyqtSignal, pyqtSlot
 from PyQt6.QtDBus import (
@@ -12,12 +13,14 @@ from PyQt6.QtDBus import (
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 from headset import device
-from backend import get_battery
+from backend import get_battery_detailed
+
+logger = logging.getLogger("barracuda-workers")
 
 # --- Config ---
 RAZER_VID = 0x1532
-BT_MAC = "44:5E:CD:5A:EB:7A" # From your bluetoothctl output
-BT_ADAPTER = "hci0"
+DEFAULT_BT_MAC = "44:5E:CD:5A:EB:7A"
+DEFAULT_BT_ADAPTER = "hci0"
 GRACE_MS = 6000
 BT_POLL_MS = 10_000
 
@@ -27,7 +30,8 @@ LOST_TAIL = bytes.fromhex("808020020100")
 def is_link_lost(pkt: bytes) -> bool:
     return pkt[:3] == LOST_HEAD and LOST_TAIL in pkt
 
-def find_hidraw_nodes() -> list[str]:
+def find_hidraw_nodes(vid: int = RAZER_VID) -> list[str]:
+    """Find all hidraw nodes matching the given VID."""
     out = []
     for sys_dir in glob.glob("/sys/class/hidraw/hidraw*"):
         try:
@@ -37,16 +41,22 @@ def find_hidraw_nodes() -> list[str]:
             continue
         for line in uevent.splitlines():
             if line.startswith("HID_ID="):
-                _bus, vid, pid = line.split("=", 1)[1].split(":")
-                if int(vid, 16) == RAZER_VID:
-                    out.append("/dev/" + os.path.basename(sys_dir))
-                    break
+                try:
+                    _bus, vid_str, pid = line.split("=", 1)[1].split(":")
+                    if int(vid_str, 16) == vid:
+                        out.append("/dev/" + os.path.basename(sys_dir))
+                        break
+                except (ValueError, IndexError):
+                    continue
     return out
 
 class BatteryWorker(QThread):
-    result = pyqtSignal(int)
+    # Emits dict: {"level": int, "charging": bool, "connected": bool}
+    result = pyqtSignal(dict)
+    
     def run(self):
-        self.result.emit(get_battery())
+        result = get_battery_detailed()
+        self.result.emit(result)
 
 class HidDongleWorker(QThread):
     link_up = pyqtSignal(bool)
@@ -58,24 +68,31 @@ class HidDongleWorker(QThread):
     SCAN_INTERVAL_MS = 1000
     SELECT_TIMEOUT_S = 0.5
 
+    def __init__(self, parent=None, vid: int = RAZER_VID):
+        super().__init__(parent)
+        self._vid = vid
+        self._fds: dict[int, str] = {}
+
     def run(self) -> None:
-        fds: dict[int, str] = {}
         while not self.isInterruptionRequested():
-            if not fds:
-                for path in find_hidraw_nodes():
+            if not self._fds:
+                for path in find_hidraw_nodes(self._vid):
                     try:
-                        fds[os.open(path, os.O_RDONLY | os.O_NONBLOCK)] = path
-                    except OSError:
-                        pass
-                if not fds:
+                        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+                        self._fds[fd] = path
+                    except OSError as e:
+                        logger.debug(f"Failed to open {path}: {e}")
+                if not self._fds:
+                    self.node_present.emit(False)
                     self.msleep(self.SCAN_INTERVAL_MS)
                     continue
                 self.node_present.emit(True)
 
             try:
-                readable, _, _ = select.select(list(fds), [], [], self.SELECT_TIMEOUT_S)
-            except (OSError, ValueError):
-                readable = list(fds)
+                readable, _, _ = select.select(list(self._fds), [], [], self.SELECT_TIMEOUT_S)
+            except (OSError, ValueError) as e:
+                logger.debug(f"select error: {e}")
+                readable = list(self._fds)
 
             for fd in readable:
                 try:
@@ -84,9 +101,9 @@ class HidDongleWorker(QThread):
                         raise OSError(errno.ENODEV, "EOF")
                 except BlockingIOError:
                     continue
-                except OSError:
+                except OSError as e:
                     os.close(fd)
-                    fds.pop(fd, None)
+                    self._fds.pop(fd, None)
                     continue
                 
                 self.link_up.emit(not is_link_lost(data))
@@ -99,12 +116,15 @@ class HidDongleWorker(QThread):
                     elif data[10] == 0x40:
                         self.lights_changed.emit(data[13] != 0x00)
 
-            if not fds:
+            if not self._fds:
                 self.node_present.emit(False)
                 self.link_up.emit(False)
 
-        for fd in fds:
-            os.close(fd)
+        for fd in self._fds:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
 
 class BluezWatcher(QObject):
     connected_changed = pyqtSignal(bool)
@@ -119,6 +139,9 @@ class BluezWatcher(QObject):
         self._value: bool | None = None
         self._seq = 0
 
+        if not self._bus.isConnected():
+            logger.warning("DBus system bus not connected")
+        
         self._bus.connect(self.BLUEZ, self._path, self.PROPS_IFACE, "PropertiesChanged", self._on_props_changed)
         self._svc = QDBusServiceWatcher(self.BLUEZ, self._bus, QDBusServiceWatcher.WatchModeFlag.WatchForOwnerChange, self)
         self._svc.serviceRegistered.connect(lambda _n: self.refresh())
