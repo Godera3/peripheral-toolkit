@@ -12,7 +12,8 @@ SURFACE_3 = "#252a35"      # Borders, dividers
 # Content
 TEXT_PRIMARY = "#e8eaed"    # Main text - high contrast
 TEXT_SECONDARY = "#9aa4b2"  # Labels, descriptions
-TEXT_MUTED = "#6b7585"      # Placeholders, disabled
+TEXT_MUTED = "#6b7585"
+MUTED = TEXT_MUTED      # Placeholders, disabled
 TEXT_ON_ACCENT = "#0d0f14"  # Text on accent backgrounds
 
 # Accent - Professional teal/green (Razer-inspired but refined)
@@ -41,9 +42,8 @@ SHADOW_OFFSET = (0, 4)
 # ── Typography ─────────────────────────────────────────────────────────
 def setup_fonts():
     """Load and return font families."""
-    # Try to load Inter if available, fallback to system fonts
-    font_db = QFontDatabase()
-    families = font_db.families()
+    # Use static method - requires QApplication to exist
+    families = QFontDatabase.families()
     
     if "Inter" in families:
         return "Inter"
@@ -57,23 +57,38 @@ def setup_fonts():
         return "Ubuntu"
     return "system-ui"
 
-FONT_FAMILY = setup_fonts()
-FONT_MONO = "JetBrains Mono" if "JetBrains Mono" in QFontDatabase().families() else "monospace"
+# Lazy font family - will be initialized when first needed (after QApplication exists)
+_FONT_FAMILY = None
+_FONT_MONO = None
+
+def get_font_family():
+    global _FONT_FAMILY
+    if _FONT_FAMILY is None:
+        _FONT_FAMILY = setup_fonts()
+    return _FONT_FAMILY
+
+def get_font_mono():
+    global _FONT_MONO
+    if _FONT_MONO is None:
+        _FONT_MONO = "JetBrains Mono" if "JetBrains Mono" in QFontDatabase.families() else "monospace"
+    return _FONT_MONO
 
 def font(size: int, weight: int = QFont.Weight.Normal) -> QFont:
-    f = QFont(FONT_FAMILY, size)
+    f = QFont(get_font_family(), size)
     f.setWeight(weight)
     f.setHintingPreference(QFont.HintingPreference.PreferFullHinting)
     return f
 
 # ── Stylesheet Generator ───────────────────────────────────────────────
-def stylesheet(accent=ACCENT):
+def stylesheet(accent=ACCENT, font_family=None):
+    if font_family is None:
+        font_family = get_font_family()
     return f"""
     /* ── Base ──────────────────────────────────────────────────────── */
     QWidget {{
         background-color: {SURFACE_0};
         color: {TEXT_PRIMARY};
-        font-family: "{FONT_FAMILY}";
+        font-family: "{font_family}";
         font-size: 13px;
         line-height: 1.5;
     }}
@@ -503,7 +518,7 @@ class ColorPicker(QWidget):
             border: 1px solid {SURFACE_3};
             border-radius: 6px;
             padding: 6px 12px;
-            font-family: "{FONT_MONO}";
+            font-family: "{get_font_mono()}";
             font-size: 11px;
             min-width: 80px;
             text-align: center;
