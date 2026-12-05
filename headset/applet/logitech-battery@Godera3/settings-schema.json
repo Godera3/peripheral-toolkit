@@ -51,10 +51,5 @@
         "type": "entry",
         "default": "20,10,5",
         "description": "Notification Thresholds (comma-separated)"
-    },
-    "control-panel-command": {
-        "type": "entry",
-        "default": "solaar",
-        "description": "Control Panel Command (solaar, piper, logitech-options)"
     }
 }

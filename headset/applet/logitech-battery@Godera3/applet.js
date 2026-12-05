@@ -29,7 +29,7 @@ LogitechBatteryApplet.prototype = {
         this.settings.bindProperty(Settings.BindingDirection.IN, "device-path", "devicePath", this._onSettingsChanged, null);
         this.settings.bindProperty(Settings.BindingDirection.IN, "enable-notifications", "enableNotifications", this._onSettingsChanged, null);
         this.settings.bindProperty(Settings.BindingDirection.IN, "notification-thresholds", "notificationThresholds", this._onSettingsChanged, null);
-        this.settings.bindProperty(Settings.BindingDirection.IN, "control-panel-command", "controlPanelCommand", this._onSettingsChanged, null);
+
 
         this._lastBatteryLevel = -1;
         this._lastCharging = false;
@@ -74,10 +74,6 @@ LogitechBatteryApplet.prototype = {
         this._refreshItem.connect('activate', () => this._updateBattery());
         this.menu.addMenuItem(this._refreshItem);
 
-        this._guiItem = new PopupMenu.PopupMenuItem(_("HID++ Tools (Coming Soon)"));
-        this._guiItem.connect('activate', () => this._launchControlPanel());
-        this.menu.addMenuItem(this._guiItem);
-
         this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
 
         this._settingsItem = new PopupMenu.PopupMenuItem(_("Settings"));
@@ -91,10 +87,6 @@ LogitechBatteryApplet.prototype = {
         }
         this._batteryBasePath = null;
         this._updateBattery();
-    },
-
-    _launchControlPanel: function() {
-        this._launchGUI();
     },
 
     _openSettings: function() {
@@ -350,22 +342,7 @@ LogitechBatteryApplet.prototype = {
     },
 
     on_applet_clicked: function(event) {
-        // Single click: toggle menu
-        if (event.get_click_count() == 1) {
-            this.menu.toggle();
-        }
-        // Double click: open GUI
-        else if (event.get_click_count() == 2) {
-            this._launchGUI();
-        }
-    },
-
-    _launchGUI: function() {
-        try {
-            Util.spawnCommandLine("python3 /opt/hidpp-gui/main_window.py");
-        } catch (e) {
-            global.logError("Logitech Battery: Failed to launch GUI: " + e);
-        }
+        this.menu.toggle();
     },
 
     on_applet_removed_from_panel: function() {
