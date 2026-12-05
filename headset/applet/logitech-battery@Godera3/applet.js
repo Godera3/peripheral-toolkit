@@ -91,7 +91,7 @@ LogitechBatteryApplet.prototype = {
 
     _openSettings: function() {
         try {
-            Util.spawnCommandLine("cinnamon-settings applets " + UUID);
+            Util.spawnCommandLine("xlet-settings applet " + UUID + " -i " + this.instanceId + " -t 0");
         } catch (e) {
             global.logError("Logitech Battery: Failed to open settings: " + e);
         }

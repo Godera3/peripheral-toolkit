@@ -86,7 +86,7 @@ RazerBatteryApplet.prototype = {
 
     _openSettings: function() {
         try {
-            Util.spawnCommandLine("cinnamon-settings applets razer-battery@Godera3");
+            Util.spawnCommandLine("xlet-settings applet razer-battery@Godera3 -i " + this.instanceId + " -t 0");
         } catch (e) {
             global.logError("Razer Battery: Failed to open settings: " + e);
         }
