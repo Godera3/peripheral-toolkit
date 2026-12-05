@@ -1,0 +1,10 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Logitech HID++ Control
+Comment=Configure Logitech G Pro X 2 SE (DPI, buttons, profiles, lighting)
+Exec=python3 /home/gabriel/Desktop/Reverse-Engineering-Workspaces/Peripherals/Gaming-Peripheral-Controllers/mouse/gui/main_window.py
+Icon=input-mouse
+Terminal=false
+Categories=Settings;HardwareSettings;
+StartupNotify=true

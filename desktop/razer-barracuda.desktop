@@ -1,0 +1,10 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Razer Barracuda Control
+Comment=Configure Razer Barracuda X Chroma (EQ, sidetone, lighting, battery)
+Exec=python3 /home/gabriel/Desktop/Reverse-Engineering-Workspaces/Peripherals/Gaming-Peripheral-Controllers/headset/frontend/main_window.py
+Icon=audio-headset
+Terminal=false
+Categories=Settings;HardwareSettings;
+StartupNotify=true
