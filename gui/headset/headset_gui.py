@@ -20,7 +20,10 @@ the package context core.py requires via its own `from . import device, protocol
     get_link_state() -> int                           # 1 = 2.4GHz dongle, 0 = Bluetooth
     get_firmware_version() -> str
     listen_events()                                   # blocking loop, not callable from a GUI
+
+  TODO: missing sidetone on/off getter in core.py — mode is derived from the daemon state
 """
+import subprocess
 import sys
 from pathlib import Path
 
@@ -31,8 +34,9 @@ from headset import core
 from PyQt6.QtCore import QObject, QRunnable, Qt, QThreadPool, QTimer, pyqtSignal
 from PyQt6.QtGui import QFont
 from PyQt6.QtWidgets import (QApplication, QButtonGroup, QColorDialog, QFrame, QHBoxLayout, QLabel,
-                             QMainWindow, QPushButton, QScrollArea, QSizePolicy, QSlider,
-                             QVBoxLayout, QWidget)
+                             QMainWindow, QPushButton, QSizePolicy, QSlider, QVBoxLayout, QWidget)
+
+SIDE_DAEMON = "razer-sidetone-daemon.service"
 
 STYLESHEET = """
 QMainWindow { background-color: #0d0f14; }
@@ -57,11 +61,8 @@ QSlider::handle:horizontal { width: 16px; height: 16px; margin: -6px 0; border-r
 QSlider::handle:horizontal:hover { background-color: #00e8bb; }
 QSlider:disabled::handle:horizontal { background-color: #5a5f6e; }
 QSlider:disabled::sub-page:horizontal { background-color: #252a35; }
-QScrollArea { border: none; background: transparent; }
-QScrollArea > QWidget > QWidget { background: transparent; }
 QScrollBar:vertical { background: transparent; width: 8px; }
 QScrollBar::handle:vertical { background-color: #252a35; border-radius: 4px; min-height: 32px; }
-QScrollBar::handle:vertical:hover { background-color: #5a5f6e; }
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; background: none; }
 QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: none; }
 """
@@ -82,6 +83,16 @@ def card(title):
     label.setFont(font)
     layout.addWidget(label)
     return frame, layout
+
+
+def service_active():
+    result = subprocess.run(["systemctl", "--user", "is-active", SIDE_DAEMON],
+                            capture_output=True, text=True)
+    return result.stdout.strip() == "active"
+
+
+def service_set(action):
+    subprocess.run(["systemctl", "--user", action, SIDE_DAEMON], capture_output=True, text=True)
 
 
 class Emitter(QObject):
@@ -114,7 +125,6 @@ class HeadsetWindow(QMainWindow):
         super().__init__()
         self.setWindowTitle("Razer Barracuda X Chroma")
         self.setMinimumSize(640, 560)
-        self.resize(640, 720)
         EMITTER.done.connect(self._on_done)
         EMITTER.failed.connect(self._on_fail)
 
@@ -147,9 +157,16 @@ class HeadsetWindow(QMainWindow):
         column.addWidget(header)
 
         battery_card, layout = card("Battery")
+        row = QHBoxLayout()
+        row.setSpacing(16)
         self.battery_value = QLabel("—")
         self.battery_value.setObjectName("value-accent")
-        layout.addWidget(self.battery_value)
+        self.battery_state = QLabel("")
+        self.battery_state.setObjectName("secondary")
+        row.addWidget(self.battery_value)
+        row.addStretch()
+        row.addWidget(self.battery_state)
+        layout.addLayout(row)
 
         eq_card, layout = card("Equalizer")
         self.eq_current = QLabel("Current: —")
@@ -159,7 +176,7 @@ class HeadsetWindow(QMainWindow):
         row.setSpacing(16)
         self.eq_buttons = QButtonGroup(self)
         self.eq_buttons.setExclusive(True)
-        for mode in ("game", "music", "movie", "custom"):
+        for mode in ("music", "custom", "game", "movie"):
             button = QPushButton(mode.upper())
             button.setCheckable(True)
             button.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
@@ -170,15 +187,16 @@ class HeadsetWindow(QMainWindow):
 
         sidetone_card, layout = card("Sidetone")
         row = QHBoxLayout()
-        row.setSpacing(16)
-        self.sidetone_toggle = QPushButton("SIDETONE")
-        self.sidetone_toggle.setCheckable(True)
-        self.sidetone_toggle.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
-        self.sidetone_toggle.clicked.connect(self._toggle_sidetone)
-        self.sidetone_state = QLabel("—")
-        self.sidetone_state.setObjectName("secondary")
-        row.addWidget(self.sidetone_toggle, 1)
-        row.addWidget(self.sidetone_state)
+        row.setSpacing(8)
+        self.sidetone_modes = QButtonGroup(self)
+        self.sidetone_modes.setExclusive(True)
+        for mode in ("auto", "on", "off"):
+            button = QPushButton(mode.upper())
+            button.setCheckable(True)
+            button.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+            button.clicked.connect(lambda _=False, value=mode: self._set_sidetone_mode(value))
+            self.sidetone_modes.addButton(button)
+            row.addWidget(button)
         layout.addLayout(row)
         row = QHBoxLayout()
         row.setSpacing(16)
@@ -187,6 +205,7 @@ class HeadsetWindow(QMainWindow):
         self.sidetone_slider.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         self.sidetone_value = QLabel("—")
         self.sidetone_value.setObjectName("secondary")
+        self.sidetone_value.setMinimumHeight(26)
         row.addWidget(self.sidetone_slider, 1)
         row.addWidget(self.sidetone_value)
         layout.addLayout(row)
@@ -209,18 +228,9 @@ class HeadsetWindow(QMainWindow):
         row.addWidget(self.pick_color)
         layout.addLayout(row)
 
-        cards_page = QWidget()
-        cards_layout = QVBoxLayout(cards_page)
-        cards_layout.setContentsMargins(0, 0, 0, 0)
-        cards_layout.setSpacing(24)
         for card_frame in (battery_card, eq_card, sidetone_card, lights_card):
-            cards_layout.addWidget(card_frame)
-        cards_layout.addStretch()
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        scroll.setWidget(cards_page)
-        column.addWidget(scroll, 1)
+            column.addWidget(card_frame)
+        column.addStretch()
 
         self.status = QLabel("")
         self.status.setObjectName("section")
@@ -229,15 +239,23 @@ class HeadsetWindow(QMainWindow):
 
         self._set_status()
         self._battery_retries = 0
+        root.layout().activate()
+        hint = root.sizeHint()
+        self.setFixedSize(max(640, hint.width()), max(560, hint.height()))
+
         battery_timer = QTimer(self)
         battery_timer.timeout.connect(self._refresh_battery)
         battery_timer.start(15000)
+        eq_timer = QTimer(self)
+        eq_timer.timeout.connect(lambda: self.run(core.get_eq, self._eq_reply))
+        eq_timer.start(2000)
         self.run(core.get_battery_detailed, self._battery_reply)
         self.run(core.get_eq, self._eq_reply)
         self.run(core.get_sidetone_volume, self._sidetone_reply)
         self.run(core.get_lights_state, self._lights_reply)
         self.run(core.get_link_state, self._link_reply)
         self.run(core.get_firmware_version, self._firmware_reply)
+        self.run(service_active, self._service_reply)
 
     def run(self, fn, on_done=None):
         POOL.start(Worker(fn, on_done))
@@ -273,14 +291,17 @@ class HeadsetWindow(QMainWindow):
             QTimer.singleShot(500, self._refresh_battery)
             return
         self._battery_retries = 0
-        bolt = " ⚡" if data.get("charging") else ""
-        self.battery_value.setText(f"{data['level']}%{bolt}" if connected else "Disconnected")
-        self.battery_value.setObjectName("value-accent" if connected else "value")
+        if connected:
+            self.battery_value.setText(f"{data['level']}%")
+            self.battery_value.setObjectName("value-accent")
+            self.battery_state.setText("Charging" if data.get("charging") else "Discharging")
+        else:
+            self.battery_value.setText("—")
+            self.battery_value.setObjectName("secondary")
+            self.battery_state.setText("Disconnected")
         self.battery_value.style().unpolish(self.battery_value)
         self.battery_value.style().polish(self.battery_value)
-        controls = (self.sidetone_toggle, self.sidetone_slider, self.lights_button, self.pick_color)
-        controls += tuple(self.eq_buttons.buttons())
-        for control in controls:
+        for control in (self.sidetone_slider, self.lights_button, self.pick_color) + tuple(self.sidetone_modes.buttons()) + tuple(self.eq_buttons.buttons()):
             control.setEnabled(connected)
 
     def _eq_reply(self, mode):
@@ -293,10 +314,29 @@ class HeadsetWindow(QMainWindow):
             self.run(core.get_eq, self._eq_reply)
         self.run(lambda: core.set_eq(mode), done)
 
-    def _toggle_sidetone(self, on):
-        self.sidetone_state.setText("ENABLED" if on else "DISABLED")
-        self._style_value(self.sidetone_state, on)
-        self.run(lambda: core.set_sidetone(on))
+    def _service_reply(self, active):
+        self.sidetone_modes.blockSignals(True)
+        checked = "auto" if active else None
+        for button in self.sidetone_modes.buttons():
+            button.setChecked(button.text().lower() == checked)
+        self.sidetone_modes.blockSignals(False)
+        self._status_mode("auto" if active else "manual")
+
+    def _status_mode(self, mode):
+        labels = {"auto": "SIDETONE AUTO · MIC-AWARE", "manual": "SIDETONE MANUAL",
+                  "on": "SIDETONE ON", "off": "SIDETONE OFF"}
+        self.status.setText(labels[mode])
+
+    def _set_sidetone_mode(self, mode):
+        def write():
+            if mode == "auto":
+                service_set("start")
+            else:
+                service_set("stop")
+                core.set_sidetone(mode == "on")
+        def done(_):
+            self._status_mode(mode)
+        self.run(write, done)
 
     def _sidetone_reply(self, percent):
         self.sidetone_slider.blockSignals(True)
@@ -347,6 +387,14 @@ def main():
     app = QApplication(sys.argv)
     app.setStyleSheet(STYLESHEET)
     window = HeadsetWindow()
+
+    def shutdown():
+        EMITTER.done.disconnect()
+        EMITTER.failed.disconnect()
+        POOL.clear()
+        POOL.waitForDone(3000)
+
+    app.aboutToQuit.connect(shutdown)
     window.show()
     sys.exit(app.exec())
 
