@@ -114,6 +114,7 @@ class HeadsetWindow(QMainWindow):
         super().__init__()
         self.setWindowTitle("Razer Barracuda X Chroma")
         self.setMinimumSize(640, 560)
+        self.resize(640, 720)
         EMITTER.done.connect(self._on_done)
         EMITTER.failed.connect(self._on_fail)
 
@@ -146,14 +147,9 @@ class HeadsetWindow(QMainWindow):
         column.addWidget(header)
 
         battery_card, layout = card("Battery")
-        battery_card.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self.battery_value = QLabel("—")
         self.battery_value.setObjectName("value-accent")
-        self.battery_off = QLabel("Disconnected")
-        self.battery_off.setObjectName("value")
-        self.battery_off.setVisible(False)
         layout.addWidget(self.battery_value)
-        layout.addWidget(self.battery_off)
 
         eq_card, layout = card("Equalizer")
         self.eq_current = QLabel("Current: —")
@@ -213,8 +209,18 @@ class HeadsetWindow(QMainWindow):
         row.addWidget(self.pick_color)
         layout.addLayout(row)
 
+        cards_page = QWidget()
+        cards_layout = QVBoxLayout(cards_page)
+        cards_layout.setContentsMargins(0, 0, 0, 0)
+        cards_layout.setSpacing(24)
         for card_frame in (battery_card, eq_card, sidetone_card, lights_card):
-            column.addWidget(card_frame)
+            cards_layout.addWidget(card_frame)
+        cards_layout.addStretch()
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setWidget(cards_page)
+        column.addWidget(scroll, 1)
 
         self.status = QLabel("")
         self.status.setObjectName("section")
@@ -267,11 +273,11 @@ class HeadsetWindow(QMainWindow):
             QTimer.singleShot(500, self._refresh_battery)
             return
         self._battery_retries = 0
-        self.battery_value.setVisible(connected)
-        self.battery_off.setVisible(not connected)
-        if connected:
-            bolt = " ⚡" if data.get("charging") else ""
-            self.battery_value.setText(f"{data['level']}%{bolt}")
+        bolt = " ⚡" if data.get("charging") else ""
+        self.battery_value.setText(f"{data['level']}%{bolt}" if connected else "Disconnected")
+        self.battery_value.setObjectName("value-accent" if connected else "value")
+        self.battery_value.style().unpolish(self.battery_value)
+        self.battery_value.style().polish(self.battery_value)
         controls = (self.sidetone_toggle, self.sidetone_slider, self.lights_button, self.pick_color)
         controls += tuple(self.eq_buttons.buttons())
         for control in controls:
