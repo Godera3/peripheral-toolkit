@@ -5,7 +5,7 @@ import time
 import subprocess
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
-from headset import core, device
+from headset import core, device, settings
 
 def is_mic_in_use():
     try:
@@ -22,11 +22,18 @@ def is_mic_in_use():
 
 def main():
     print("Event-Driven Sidetone daemon starting...")
-    
+
+    stored = settings.load()
+    if stored["sidetone_mode"] != "auto":
+        # The GUI is in manual mode. It owns the hardware, so leave it alone.
+        print(f"-> Sidetone mode is '{stored['sidetone_mode']}' (manual). Daemon exiting.")
+        return
+
+    volume = stored.get("sidetone_volume", 80)
     try:
-        core.set_sidetone_volume(80)
+        core.set_sidetone_volume(volume)
         core.set_sidetone(False)
-    except:
+    except Exception:
         pass
         
     current_state = False

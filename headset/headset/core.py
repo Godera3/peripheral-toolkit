@@ -41,19 +41,25 @@ def get_battery_detailed() -> dict:
     """
     Get detailed battery info.
     Returns dict: {"level": int, "charging": bool, "connected": bool}
+
+    Charging is its own property (0x2A "actively charging"). It must not be
+    read from the battery property: every property reply carries 0x01 in
+    byte 11, so the old buf[11] & 0x01 test was permanently true and the
+    headset always looked like it was charging.
     """
     # Property 0x21: Battery level (byte 13)
-    # Property 0x21: Byte 11 bit 0 = charging (based on Razer protocol analysis)
     buf = _read_property(0x21)
     if buf is None:
         return {"level": -1, "charging": False, "connected": False}
 
     level = buf[13]
-    charging = bool(buf[11] & 0x01) if len(buf) > 11 else False
 
     # Level 255 or negative means unknown/disconnected
     if level < 0 or level > 100:
         return {"level": -1, "charging": False, "connected": False}
+
+    charging_buf = _read_property(0x2A)
+    charging = bool(charging_buf[13]) if charging_buf is not None and len(charging_buf) > 13 else False
 
     return {"level": level, "charging": charging, "connected": True}
 

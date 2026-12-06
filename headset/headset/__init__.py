@@ -10,4 +10,4 @@ Imported directly by the CLI (and later the GUI)::
     core.set_eq("movie")
     core.set_lights_off()
 """
-from . import core, device, protocol
+from . import core, device, protocol, settings

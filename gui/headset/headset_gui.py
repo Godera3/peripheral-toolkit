@@ -22,6 +22,13 @@ the package context core.py requires via its own `from . import device, protocol
     listen_events()                                   # blocking loop, not callable from a GUI
 
   TODO: missing sidetone on/off getter in core.py — mode is derived from the daemon state
+
+Sibling module headset/headset/settings.py (same package):
+    raw() -> dict     # whatever is on disk, without defaults
+    load() -> dict    # stored settings merged over the defaults
+    save(**changes)   # merge and write back to ~/.config/barracuda-gui.json
+    Keys: sidetone_volume (0-100, absent until the user picks one),
+          sidetone_mode ("auto"/"on"/"off"), lights_on, color_hex, eq_mode
 """
 import subprocess
 import sys
@@ -29,7 +36,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "headset"))
 
-from headset import core
+from headset import core, settings
 
 from PyQt6.QtCore import QObject, QRunnable, Qt, QThreadPool, QTimer, pyqtSignal
 from PyQt6.QtGui import QFont
@@ -55,12 +62,12 @@ QPushButton:pressed { background-color: #0d0f14; }
 QPushButton:checked { color: #00d4aa; border-color: #00d4aa; }
 QPushButton:disabled { color: #5a5f6e; border-color: #252a35; }
 QSlider { background: transparent; }
-QSlider::groove:horizontal { height: 4px; background-color: #252a35; border-radius: 2px; }
-QSlider::sub-page:horizontal { background-color: #00d4aa; border-radius: 2px; }
-QSlider::handle:horizontal { width: 16px; height: 16px; margin: -6px 0; border-radius: 8px; background-color: #e8eaed; }
+QSlider::groove:horizontal { height: 4px; background-color: #252a35; border: none; border-radius: 2px; }
+QSlider::sub-page:horizontal { height: 4px; background-color: #00d4aa; border: none; border-radius: 2px; }
+QSlider::add-page:horizontal { height: 4px; background-color: #252a35; border: none; border-radius: 2px; }
+QSlider::handle:horizontal { width: 14px; height: 14px; margin: -5px 0; border: none; border-radius: 7px; background-color: #e8eaed; }
 QSlider::handle:horizontal:hover { background-color: #00e8bb; }
 QSlider:disabled::handle:horizontal { background-color: #5a5f6e; }
-QSlider:disabled::sub-page:horizontal { background-color: #252a35; }
 QScrollBar:vertical { background: transparent; width: 8px; }
 QScrollBar::handle:vertical { background-color: #252a35; border-radius: 4px; min-height: 32px; }
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; background: none; }
@@ -125,6 +132,8 @@ class HeadsetWindow(QMainWindow):
         super().__init__()
         self.setWindowTitle("Razer Barracuda X Chroma")
         self.setMinimumSize(640, 560)
+        self._settings = settings.load()
+        self._service_active = False
         EMITTER.done.connect(self._on_done)
         EMITTER.failed.connect(self._on_fail)
 
@@ -202,7 +211,10 @@ class HeadsetWindow(QMainWindow):
         row.setSpacing(16)
         self.sidetone_slider = QSlider(Qt.Orientation.Horizontal)
         self.sidetone_slider.setRange(0, 100)
-        self.sidetone_slider.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+        # Fixed vertically: a Preferred policy lets the slider grow to the
+        # height of the card and the groove then paints as a slab.
+        self.sidetone_slider.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.sidetone_slider.setFixedHeight(20)
         self.sidetone_value = QLabel("—")
         self.sidetone_value.setObjectName("secondary")
         self.sidetone_value.setMinimumHeight(26)
@@ -315,30 +327,50 @@ class HeadsetWindow(QMainWindow):
         self.run(lambda: core.set_eq(mode), done)
 
     def _service_reply(self, active):
+        self._service_active = bool(active)
+        mode = "auto" if active else self._settings.get("sidetone_mode", "off")
         self.sidetone_modes.blockSignals(True)
-        checked = "auto" if active else None
         for button in self.sidetone_modes.buttons():
-            button.setChecked(button.text().lower() == checked)
+            button.setChecked(button.text().lower() == mode)
         self.sidetone_modes.blockSignals(False)
-        self._status_mode("auto" if active else "manual")
+        self._status_mode(mode)
 
     def _status_mode(self, mode):
-        labels = {"auto": "SIDETONE AUTO · MIC-AWARE", "manual": "SIDETONE MANUAL",
-                  "on": "SIDETONE ON", "off": "SIDETONE OFF"}
-        self.status.setText(labels[mode])
+        if mode == "auto":
+            text = ("SIDETONE AUTO · MIC-AWARE" if self._service_active
+                    else "SIDETONE AUTO · DAEMON STOPPED")
+        else:
+            text = f"SIDETONE {mode.upper()}"
+        self.status.setText(text)
 
     def _set_sidetone_mode(self, mode):
         def write():
+            # Save first: the daemon reads the stored mode when it starts.
+            settings.save(sidetone_mode=mode)
+            self._settings["sidetone_mode"] = mode
             if mode == "auto":
                 service_set("start")
+                self._service_active = True
             else:
                 service_set("stop")
+                self._service_active = False
                 core.set_sidetone(mode == "on")
         def done(_):
             self._status_mode(mode)
         self.run(write, done)
 
     def _sidetone_reply(self, percent):
+        saved = self._settings.get("sidetone_volume")
+        if saved is None and 0 <= percent <= 100:
+            # Nothing stored yet — keep whatever the headset reports.
+            saved = int(percent)
+            self._settings["sidetone_volume"] = saved
+            settings.save(sidetone_volume=saved)
+        elif saved is not None and 0 <= percent <= 100 and percent != saved:
+            # The headset does not keep this value across a power cycle, so
+            # put the stored choice back before showing it.
+            self.run(lambda: core.set_sidetone_volume(saved))
+            percent = saved
         self.sidetone_slider.blockSignals(True)
         if 0 <= percent <= 100:
             self.sidetone_slider.setValue(int(percent))
@@ -357,6 +389,8 @@ class HeadsetWindow(QMainWindow):
 
     def _sidetone_commit(self):
         value = int(self.sidetone_slider.value())
+        self._settings["sidetone_volume"] = value
+        settings.save(sidetone_volume=value)
         self.run(lambda: core.set_sidetone_volume(value))
 
     def _lights_reply(self, on):
