@@ -28,7 +28,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "headset"))
 
 from headset import core
 
-from PyQt6.QtCore import QObject, QRunnable, Qt, QThreadPool, pyqtSignal
+from PyQt6.QtCore import QObject, QRunnable, Qt, QThreadPool, QTimer, pyqtSignal
 from PyQt6.QtGui import QFont
 from PyQt6.QtWidgets import (QApplication, QButtonGroup, QColorDialog, QFrame, QHBoxLayout, QLabel,
                              QMainWindow, QPushButton, QScrollArea, QSizePolicy, QSlider,
@@ -90,6 +90,9 @@ class Emitter(QObject):
 
 
 EMITTER = Emitter()
+
+POOL = QThreadPool()
+POOL.setMaxThreadCount(1)
 
 
 class Worker(QRunnable):
@@ -219,6 +222,10 @@ class HeadsetWindow(QMainWindow):
         column.addWidget(self.status)
 
         self._set_status()
+        self._battery_retries = 0
+        battery_timer = QTimer(self)
+        battery_timer.timeout.connect(self._refresh_battery)
+        battery_timer.start(15000)
         self.run(core.get_battery_detailed, self._battery_reply)
         self.run(core.get_eq, self._eq_reply)
         self.run(core.get_sidetone_volume, self._sidetone_reply)
@@ -227,7 +234,7 @@ class HeadsetWindow(QMainWindow):
         self.run(core.get_firmware_version, self._firmware_reply)
 
     def run(self, fn, on_done=None):
-        QThreadPool.globalInstance().start(Worker(fn, on_done))
+        POOL.start(Worker(fn, on_done))
 
     def _on_done(self, on_done, result):
         if on_done:
@@ -250,8 +257,16 @@ class HeadsetWindow(QMainWindow):
         label.style().unpolish(label)
         label.style().polish(label)
 
+    def _refresh_battery(self):
+        self.run(core.get_battery_detailed, self._battery_reply)
+
     def _battery_reply(self, data):
         connected = bool(data.get("connected")) and data.get("level", -1) >= 0
+        if not connected and self._battery_retries < 2:
+            self._battery_retries += 1
+            QTimer.singleShot(500, self._refresh_battery)
+            return
+        self._battery_retries = 0
         self.battery_value.setVisible(connected)
         self.battery_off.setVisible(not connected)
         if connected:
