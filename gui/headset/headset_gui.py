@@ -63,11 +63,10 @@ QPushButton:checked { color: #00d4aa; border-color: #00d4aa; }
 QPushButton:disabled { color: #5a5f6e; border-color: #252a35; }
 QSlider { background: transparent; }
 QSlider::groove:horizontal { 
-    background: transparent; 
-    background-color: transparent; 
-    background-image: none; 
+    background-color: #252a35; 
     border: none; 
     height: 4px; 
+    border-radius: 2px; 
     margin: 8px 0; 
 }
 QSlider::sub-page:horizontal { 
@@ -78,9 +77,10 @@ QSlider::sub-page:horizontal {
     margin: 8px 0; 
 }
 QSlider::add-page:horizontal { 
-    background-color: #252a35; 
+    background: transparent; 
+    background-color: transparent; 
+    background-image: none; 
     border: none; 
-    border-radius: 2px; 
     height: 4px; 
     margin: 8px 0; 
 }
@@ -102,7 +102,7 @@ QSlider:disabled::sub-page:horizontal {
     background-color: #252a35; 
 }
 QSlider:disabled::add-page:horizontal { 
-    background-color: #252a35; 
+    background: transparent; 
 }
 QScrollBar:vertical { background: transparent; width: 8px; }
 QScrollBar::handle:vertical { background-color: #252a35; border-radius: 4px; min-height: 32px; }
