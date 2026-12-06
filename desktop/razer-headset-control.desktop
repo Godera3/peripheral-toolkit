@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Razer Headset Control
+GenericName=Headset Settings
+Comment=Configure Razer Barracuda X Chroma (battery, sidetone, lights)
+Exec=razer-headset-control
+Icon=audio-headset
+Terminal=false
+Categories=Settings;HardwareSettings;AudioVideo;
+StartupNotify=true
+Keywords=Razer;Barracuda;Headset;Sidetone;Chroma;Battery;
