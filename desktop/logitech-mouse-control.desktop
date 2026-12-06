@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Logitech Mouse Control
+GenericName=Mouse Settings
+Comment=Configure Logitech G Pro X Superlight 2 SE (DPI, buttons, battery)
+Exec=logitech-mouse-control
+Icon=input-mouse
+Terminal=false
+Categories=Settings;HardwareSettings;
+StartupNotify=true
+Keywords=Logitech;G Pro;Mouse;DPI;Battery;HID++;
