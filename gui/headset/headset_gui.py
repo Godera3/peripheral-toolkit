@@ -129,7 +129,13 @@ class HeadsetWindow(QMainWindow):
         device_font = device_name.font()
         device_font.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, 0.5)
         device_name.setFont(device_font)
-        header_row.addWidget(device_name)
+        identity = QVBoxLayout()
+        identity.setSpacing(8)
+        identity.addWidget(device_name)
+        self.firmware_label = QLabel("Firmware: —")
+        self.firmware_label.setObjectName("section")
+        identity.addWidget(self.firmware_label)
+        header_row.addLayout(identity)
         header_row.addStretch()
         self.link_state = QLabel("")
         self.link_state.setObjectName("secondary")
@@ -204,12 +210,7 @@ class HeadsetWindow(QMainWindow):
         row.addWidget(self.pick_color)
         layout.addLayout(row)
 
-        device_card, layout = card("Device")
-        self.firmware_label = QLabel("Firmware: —")
-        self.firmware_label.setObjectName("secondary")
-        layout.addWidget(self.firmware_label)
-
-        for card_frame in (battery_card, eq_card, sidetone_card, lights_card, device_card):
+        for card_frame in (battery_card, eq_card, sidetone_card, lights_card):
             column.addWidget(card_frame)
 
         self.status = QLabel("")

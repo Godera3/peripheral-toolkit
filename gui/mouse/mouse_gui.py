@@ -141,7 +141,6 @@ class MouseWindow(QMainWindow):
 
         self.tabs = QTabWidget()
         self.tabs.addTab(self._dpi_tab(), "DPI")
-        self.tabs.addTab(self._buttons_tab(), "Buttons")
         self.tabs.addTab(self._advanced_tab(), "Advanced")
         column.addWidget(self.tabs, 1)
 
@@ -153,7 +152,6 @@ class MouseWindow(QMainWindow):
         self._set_status()
         self._refresh_dpi()
         self._refresh_presets()
-        self._refresh_buttons()
         self._refresh_profiles()
         self._refresh_device()
         self._refresh_mode()
@@ -162,11 +160,13 @@ class MouseWindow(QMainWindow):
         battery_timer.timeout.connect(self._refresh_battery)
         battery_timer.start(10000)
 
-    def _page(self, *cards):
+    def _page(self, *cards, center=False):
         page = QWidget()
         layout = QVBoxLayout(page)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(24)
+        if center:
+            layout.addStretch()
         fills = False
         for card_frame in cards:
             layout.addWidget(card_frame)
@@ -303,78 +303,52 @@ class MouseWindow(QMainWindow):
     def _apply_custom(self):
         self._write_dpi(self.custom_dpi.value())
 
-    def _buttons_tab(self):
-        buttons_card, layout = card("Button Map")
-        buttons_card.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
-        self.button_grid = QGridLayout()
-        self.button_grid.setHorizontalSpacing(24)
-        self.button_grid.setVerticalSpacing(16)
-        self.button_grid.setContentsMargins(0, 0, 0, 0)
-        layout.addLayout(self.button_grid)
-        self.button_targets = []
-        apply_button = QPushButton("Apply button map")
-        apply_button.setObjectName("accent")
-        apply_button.clicked.connect(self._apply_buttons)
-        layout.addWidget(apply_button)
-        return self._page(buttons_card)
-
-    def _refresh_buttons(self):
-        self._call("GetButtons", self._buttons_reply)
-
-    def _buttons_reply(self, arguments):
-        data = self._vars(arguments)
-        count = int(data.get("count") or 0)
-        mapping = data.get("map") or []
-        while self.button_grid.count():
-            item = self.button_grid.takeAt(0)
-            if item.widget():
-                item.widget().deleteLater()
-        self.button_targets = []
-        for index in range(max(count, len(mapping))):
-            name = QLabel(f"Button {index + 1}")
-            name.setObjectName("secondary")
-            target = QSpinBox()
-            target.setRange(1, 5)
-            target.setValue(int(mapping[index]) if index < len(mapping) else 1)
-            target.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
-            self.button_grid.addWidget(name, index, 0)
-            self.button_grid.addWidget(target, index, 1)
-            self.button_targets.append(target)
-        self.button_grid.setColumnStretch(0, 1)
-
-    def _apply_buttons(self):
-        values = [spin.value() for spin in self.button_targets]
-        self._call("SetButtonMap", lambda args: self._refresh_buttons(), values)
-
     def _advanced_tab(self):
-        mode_card, layout = card("Mode")
-        mode_card.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        mode_card, layout = card("Mode and Profile")
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(24)
+        grid.setVerticalSpacing(8)
+        grid.setContentsMargins(0, 0, 0, 0)
+
+        mode_label = QLabel("CONTROL MODE")
+        mode_label.setObjectName("section")
+        profile_label = QLabel("ACTIVE PROFILE")
+        profile_label.setObjectName("section")
         self.mode_combo = QComboBox()
         self.mode_combo.addItem("Onboard (stored on mouse)", "onboard")
         self.mode_combo.addItem("Host (controlled by PC)", "host")
         self.mode_combo.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         self.mode_combo.currentIndexChanged.connect(self._mode_selected)
-        layout.addWidget(self.mode_combo)
-
-        profiles_card, layout = card("Profile")
         self.profile_combo = QComboBox()
         for index in range(1, 6):
             self.profile_combo.addItem(f"Profile {index}", index - 1)
         self.profile_combo.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         self.profile_combo.currentIndexChanged.connect(self._profile_selected)
-        layout.addWidget(self.profile_combo)
+
+        grid.addWidget(mode_label, 0, 0)
+        grid.addWidget(profile_label, 0, 1)
+        grid.addWidget(self.mode_combo, 1, 0)
+        grid.addWidget(self.profile_combo, 1, 1)
+        grid.setColumnStretch(0, 1)
+        grid.setColumnStretch(1, 1)
+        layout.addLayout(grid)
 
         device_card, layout = card("Device")
-        self.device_info = QLabel("—")
-        self.device_info.setObjectName("secondary")
-        layout.addWidget(self.device_info)
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(24)
+        grid.setVerticalSpacing(8)
+        grid.setContentsMargins(0, 0, 0, 0)
+        self.model_value = QLabel("—")
+        self.firmware_value = QLabel("—")
+        for row, (key, value) in enumerate((("Model", self.model_value), ("Firmware", self.firmware_value))):
+            key_label = QLabel(key.upper())
+            key_label.setObjectName("section")
+            grid.addWidget(key_label, row, 0)
+            grid.addWidget(value, row, 1)
+        grid.setColumnStretch(1, 1)
+        layout.addLayout(grid)
 
-        about_card, layout = card("About")
-        about = QLabel("Logitech HID++ Control v1 · PyQt6 · D-Bus")
-        about.setObjectName("secondary")
-        layout.addWidget(about)
-
-        return self._page(mode_card, profiles_card, device_card, about_card)
+        return self._page(mode_card, device_card, center=True)
 
     def _refresh_mode(self):
         self._call("GetMode", self._mode_reply)
@@ -424,7 +398,8 @@ class MouseWindow(QMainWindow):
 
     def _device_reply(self, arguments):
         data = self._vars(arguments)
-        self.device_info.setText(f"Model {data.get('model_id', 0)} · Firmware {data.get('fw_version', 'unknown')}")
+        self.model_value.setText(f"0x{int(data.get('model_id', 0)):04X}")
+        self.firmware_value.setText(str(data.get("fw_version", "unknown")))
 
     def _refresh_battery(self):
         self._call("GetBattery", self._battery_reply)
