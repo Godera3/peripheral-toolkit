@@ -30,8 +30,9 @@ from headset import core
 
 from PyQt6.QtCore import QObject, QRunnable, Qt, QThreadPool, pyqtSignal
 from PyQt6.QtGui import QFont
-from PyQt6.QtWidgets import (QApplication, QFrame, QHBoxLayout, QLabel, QMainWindow, QPushButton,
-                             QScrollArea, QSizePolicy, QSlider, QVBoxLayout, QWidget)
+from PyQt6.QtWidgets import (QApplication, QButtonGroup, QColorDialog, QFrame, QHBoxLayout, QLabel,
+                             QMainWindow, QPushButton, QScrollArea, QSizePolicy, QSlider,
+                             QVBoxLayout, QWidget)
 
 STYLESHEET = """
 QMainWindow { background-color: #0d0f14; }
@@ -145,7 +146,35 @@ class HeadsetWindow(QMainWindow):
         layout.addWidget(self.battery_value)
         layout.addWidget(self.battery_off)
 
+        eq_card, layout = card("Equalizer")
+        self.eq_current = QLabel("Current: —")
+        self.eq_current.setObjectName("secondary")
+        layout.addWidget(self.eq_current)
+        row = QHBoxLayout()
+        row.setSpacing(16)
+        self.eq_buttons = QButtonGroup(self)
+        self.eq_buttons.setExclusive(True)
+        for mode in ("game", "music", "movie", "custom"):
+            button = QPushButton(mode.upper())
+            button.setCheckable(True)
+            button.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+            button.clicked.connect(lambda _=False, value=mode: self._set_eq(value))
+            self.eq_buttons.addButton(button)
+            row.addWidget(button)
+        layout.addLayout(row)
+
         sidetone_card, layout = card("Sidetone")
+        row = QHBoxLayout()
+        row.setSpacing(16)
+        self.sidetone_toggle = QPushButton("SIDETONE")
+        self.sidetone_toggle.setCheckable(True)
+        self.sidetone_toggle.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+        self.sidetone_toggle.clicked.connect(self._toggle_sidetone)
+        self.sidetone_state = QLabel("—")
+        self.sidetone_state.setObjectName("secondary")
+        row.addWidget(self.sidetone_toggle, 1)
+        row.addWidget(self.sidetone_state)
+        layout.addLayout(row)
         row = QHBoxLayout()
         row.setSpacing(16)
         self.sidetone_slider = QSlider(Qt.Orientation.Horizontal)
@@ -159,7 +188,7 @@ class HeadsetWindow(QMainWindow):
         self.sidetone_slider.valueChanged.connect(self._sidetone_moved)
         self.sidetone_slider.sliderReleased.connect(self._sidetone_commit)
 
-        lights_card, layout = card("Lights")
+        lights_card, layout = card("Lighting")
         row = QHBoxLayout()
         row.setSpacing(16)
         self.lights_button = QPushButton("LIGHTS")
@@ -168,11 +197,19 @@ class HeadsetWindow(QMainWindow):
         self.lights_button.clicked.connect(self._lights_toggled)
         self.lights_state = QLabel("OFF")
         self.lights_state.setObjectName("secondary")
+        self.pick_color = QPushButton("PICK COLOR")
+        self.pick_color.clicked.connect(self._pick_color)
         row.addWidget(self.lights_button, 1)
         row.addWidget(self.lights_state)
+        row.addWidget(self.pick_color)
         layout.addLayout(row)
 
-        for card_frame in (battery_card, sidetone_card, lights_card):
+        device_card, layout = card("Device")
+        self.firmware_label = QLabel("Firmware: —")
+        self.firmware_label.setObjectName("secondary")
+        layout.addWidget(self.firmware_label)
+
+        for card_frame in (battery_card, eq_card, sidetone_card, lights_card, device_card):
             column.addWidget(card_frame)
 
         self.status = QLabel("")
@@ -182,9 +219,11 @@ class HeadsetWindow(QMainWindow):
 
         self._set_status()
         self.run(core.get_battery_detailed, self._battery_reply)
+        self.run(core.get_eq, self._eq_reply)
         self.run(core.get_sidetone_volume, self._sidetone_reply)
         self.run(core.get_lights_state, self._lights_reply)
         self.run(core.get_link_state, self._link_reply)
+        self.run(core.get_firmware_version, self._firmware_reply)
 
     def run(self, fn, on_done=None):
         QThreadPool.globalInstance().start(Worker(fn, on_done))
@@ -205,6 +244,11 @@ class HeadsetWindow(QMainWindow):
     def _error(self, message):
         self._set_status(message)
 
+    def _style_value(self, label, accent):
+        label.setObjectName("value-accent" if accent else "secondary")
+        label.style().unpolish(label)
+        label.style().polish(label)
+
     def _battery_reply(self, data):
         connected = bool(data.get("connected")) and data.get("level", -1) >= 0
         self.battery_value.setVisible(connected)
@@ -212,27 +256,40 @@ class HeadsetWindow(QMainWindow):
         if connected:
             bolt = " ⚡" if data.get("charging") else ""
             self.battery_value.setText(f"{data['level']}%{bolt}")
-        self.sidetone_slider.setEnabled(connected)
-        self.lights_button.setEnabled(connected)
+        controls = (self.sidetone_toggle, self.sidetone_slider, self.lights_button, self.pick_color)
+        controls += tuple(self.eq_buttons.buttons())
+        for control in controls:
+            control.setEnabled(connected)
+
+    def _eq_reply(self, mode):
+        self.eq_current.setText(f"Current: {mode}")
+        for button in self.eq_buttons.buttons():
+            button.setChecked(button.text().lower() == mode)
+
+    def _set_eq(self, mode):
+        def done(_):
+            self.run(core.get_eq, self._eq_reply)
+        self.run(lambda: core.set_eq(mode), done)
+
+    def _toggle_sidetone(self, on):
+        self.sidetone_state.setText("ENABLED" if on else "DISABLED")
+        self._style_value(self.sidetone_state, on)
+        self.run(lambda: core.set_sidetone(on))
 
     def _sidetone_reply(self, percent):
         self.sidetone_slider.blockSignals(True)
         if 0 <= percent <= 100:
             self.sidetone_slider.setValue(int(percent))
             self.sidetone_value.setText(f"{int(percent)}%")
-            self.sidetone_value.setObjectName("value-accent")
+            self._style_value(self.sidetone_value, True)
         else:
             self.sidetone_value.setText("—")
-            self.sidetone_value.setObjectName("secondary")
+            self._style_value(self.sidetone_value, False)
         self.sidetone_slider.blockSignals(False)
-        self.sidetone_value.style().unpolish(self.sidetone_value)
-        self.sidetone_value.style().polish(self.sidetone_value)
 
     def _sidetone_moved(self, value):
         self.sidetone_value.setText(f"{value}%")
-        self.sidetone_value.setObjectName("value-accent")
-        self.sidetone_value.style().unpolish(self.sidetone_value)
-        self.sidetone_value.style().polish(self.sidetone_value)
+        self._style_value(self.sidetone_value, True)
         if not self.sidetone_slider.isSliderDown():
             self._sidetone_commit()
 
@@ -245,19 +302,23 @@ class HeadsetWindow(QMainWindow):
         self.lights_button.setChecked(bool(on))
         self.lights_button.blockSignals(False)
         self.lights_state.setText("ON" if on else "OFF")
-        self.lights_state.setObjectName("value-accent" if on else "secondary")
-        self.lights_state.style().unpolish(self.lights_state)
-        self.lights_state.style().polish(self.lights_state)
+        self._style_value(self.lights_state, on)
 
     def _lights_toggled(self, on):
         self.lights_state.setText("ON" if on else "OFF")
-        self.lights_state.setObjectName("value-accent" if on else "secondary")
-        self.lights_state.style().unpolish(self.lights_state)
-        self.lights_state.style().polish(self.lights_state)
+        self._style_value(self.lights_state, on)
         self.run(lambda: core.set_lights_on() if on else core.set_lights_off())
+
+    def _pick_color(self):
+        color = QColorDialog.getColor(parent=self)
+        if color.isValid():
+            self.run(lambda: core.set_color(color.red(), color.green(), color.blue()))
 
     def _link_reply(self, state):
         self.link_state.setText("2.4 GHz" if state else "Bluetooth")
+
+    def _firmware_reply(self, version):
+        self.firmware_label.setText(f"Firmware: {version}")
 
 
 def main():
