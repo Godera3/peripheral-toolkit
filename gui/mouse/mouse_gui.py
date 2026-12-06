@@ -29,9 +29,9 @@ import sys
 from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtDBus import QDBusConnection, QDBusInterface, QDBusMessage, QDBusPendingCallWatcher, QDBusPendingReply
 from PyQt6.QtGui import QFont
-from PyQt6.QtWidgets import (QApplication, QButtonGroup, QComboBox, QFrame, QGridLayout, QHBoxLayout, QLabel,
-                             QMainWindow, QMessageBox, QPushButton, QScrollArea, QSizePolicy, QSpinBox,
-                             QTabWidget, QVBoxLayout, QWidget)
+from PyQt6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QComboBox, QFrame, QGridLayout,
+                             QHBoxLayout, QLabel, QMainWindow, QMessageBox, QPushButton, QScrollArea,
+                             QSizePolicy, QSpinBox, QTabWidget, QVBoxLayout, QWidget)
 
 DBUS_NAME = "com.logitech.HIDppDaemon"
 DBUS_PATH = "/com/logitech/HIDppDaemon"
@@ -56,6 +56,11 @@ QPushButton:disabled { color: #5a5f6e; border-color: #252a35; }
 QPushButton#accent { background-color: #00d4aa; border-color: #00d4aa; color: #0d0f14; }
 QPushButton#accent:hover { background-color: #00e8bb; border-color: #00e8bb; }
 QPushButton#accent:pressed { background-color: #00bf96; border-color: #00bf96; }
+QCheckBox { color: #9aa4b2; font-size: 13px; spacing: 8px; }
+QCheckBox:hover { color: #e8eaed; }
+QCheckBox::indicator { width: 16px; height: 16px; border: 1px solid #252a35; border-radius: 4px; background-color: #14171e; }
+QCheckBox::indicator:hover { background-color: #1a1e28; }
+QCheckBox::indicator:checked { background-color: #00d4aa; border-color: #00d4aa; }
 QSpinBox, QComboBox { background-color: #14171e; border: 1px solid #252a35; border-radius: 6px; color: #e8eaed; font-size: 13px; padding: 8px 16px; }
 QSpinBox:hover, QComboBox:hover { background-color: #1a1e28; }
 QSpinBox:disabled, QComboBox:disabled { color: #5a5f6e; }
@@ -98,6 +103,7 @@ class MouseWindow(QMainWindow):
         self.setWindowTitle("Logitech G Pro X Superlight 2 SE")
         self.setMinimumSize(640, 560)
         self._lod = 2
+        self._dpi_x = 0
         self._error_text = ""
 
         self.iface = QDBusInterface(DBUS_NAME, DBUS_PATH, DBUS_INTERFACE, QDBusConnection.sessionBus(), self)
@@ -146,7 +152,10 @@ class MouseWindow(QMainWindow):
 
         self._set_status()
         self._refresh_dpi()
+        self._refresh_presets()
         self._refresh_buttons()
+        self._refresh_profiles()
+        self._refresh_device()
         self._refresh_mode()
         self._refresh_battery()
         battery_timer = QTimer(self)
@@ -214,18 +223,11 @@ class MouseWindow(QMainWindow):
         layout.addLayout(row)
 
         presets_card, layout = card("Presets")
-        row = QHBoxLayout()
-        row.setSpacing(16)
+        self.preset_row = QHBoxLayout()
+        self.preset_row.setSpacing(16)
+        layout.addLayout(self.preset_row)
         self.presets = QButtonGroup(self)
         self.presets.setExclusive(True)
-        for preset in (400, 800, 1600, 3200):
-            button = QPushButton(str(preset))
-            button.setCheckable(True)
-            button.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
-            button.clicked.connect(lambda _=False, value=preset: self._set_dpi(value))
-            self.presets.addButton(button, preset)
-            row.addWidget(button)
-        layout.addLayout(row)
 
         custom_card, layout = card("Custom")
         row = QHBoxLayout()
@@ -235,12 +237,18 @@ class MouseWindow(QMainWindow):
         self.custom_dpi.setSingleStep(50)
         self.custom_dpi.setValue(1600)
         self.custom_dpi.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+        self.lod_combo = QComboBox()
+        for lod in (1, 2, 3):
+            self.lod_combo.addItem(f"LOD {lod}", lod)
         apply_button = QPushButton("Apply")
         apply_button.setObjectName("accent")
         apply_button.clicked.connect(self._apply_custom)
         row.addWidget(self.custom_dpi, 1)
+        row.addWidget(self.lod_combo)
         row.addWidget(apply_button)
         layout.addLayout(row)
+        self.persist_check = QCheckBox("Persist DPI in host mode")
+        layout.addWidget(self.persist_check)
 
         return self._page(dpi_card, presets_card, custom_card)
 
@@ -249,24 +257,51 @@ class MouseWindow(QMainWindow):
 
     def _dpi_reply(self, arguments):
         data = self._vars(arguments)
+        self._dpi_x = data.get("dpi_x", 0)
         self._lod = data.get("lod") or 2
         self.dpi_value.setText(f"X {data.get('dpi_x', 0)} · Y {data.get('dpi_y', 0)} · LOD {data.get('lod', 0)}")
-        current = data.get("dpi_x", 0)
-        if current not in (400, 800, 1600, 3200):
-            current = data.get("dpi_y", 0)
-        for button in self.presets.buttons():
-            button.setChecked(self.presets.id(button) == current)
+        self.lod_combo.blockSignals(True)
+        self.lod_combo.setCurrentIndex(max(0, self.lod_combo.findData(self._lod)))
+        self.lod_combo.blockSignals(False)
+        self._highlight_preset()
 
-    def _set_dpi(self, dpi):
+    def _refresh_presets(self):
+        self._call("GetDPIPresets", self._presets_reply)
+
+    def _presets_reply(self, arguments):
+        values = [int(value) for value in arguments[0]] if arguments else []
+        if not values:
+            values = [400, 800, 1600, 3200]
+        while self.preset_row.count():
+            item = self.preset_row.takeAt(0)
+            if item.widget():
+                item.widget().deleteLater()
+        for value in values:
+            button = QPushButton(str(value))
+            button.setCheckable(True)
+            button.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+            button.clicked.connect(lambda _=False, dpi=value: self._write_dpi(dpi))
+            self.presets.addButton(button, value)
+            self.preset_row.addWidget(button)
+        self._highlight_preset()
+
+    def _highlight_preset(self):
+        for button in self.presets.buttons():
+            button.setChecked(self.presets.id(button) == self._dpi_x)
+
+    def _write_dpi(self, dpi):
+        method = "SetDPIPersistent" if self.persist_check.isChecked() else "SetDPI"
+        lod = int(self.lod_combo.currentData() or self._lod)
+
         def done(arguments):
             if not arguments or not arguments[0]:
-                self._error(f"Device rejected SetDPI({dpi}, {self._lod})")
+                self._error(f"Device rejected {method}({dpi}, {lod})")
                 return
             self._refresh_dpi()
-        self._call("SetDPI", done, int(dpi), int(self._lod))
+        self._call(method, done, int(dpi), lod)
 
     def _apply_custom(self):
-        self._set_dpi(self.custom_dpi.value())
+        self._write_dpi(self.custom_dpi.value())
 
     def _buttons_tab(self):
         buttons_card, layout = card("Button Map")
@@ -276,6 +311,11 @@ class MouseWindow(QMainWindow):
         self.button_grid.setVerticalSpacing(16)
         self.button_grid.setContentsMargins(0, 0, 0, 0)
         layout.addLayout(self.button_grid)
+        self.button_targets = []
+        apply_button = QPushButton("Apply button map")
+        apply_button.setObjectName("accent")
+        apply_button.clicked.connect(self._apply_buttons)
+        layout.addWidget(apply_button)
         return self._page(buttons_card)
 
     def _refresh_buttons(self):
@@ -289,16 +329,22 @@ class MouseWindow(QMainWindow):
             item = self.button_grid.takeAt(0)
             if item.widget():
                 item.widget().deleteLater()
+        self.button_targets = []
         for index in range(max(count, len(mapping))):
             name = QLabel(f"Button {index + 1}")
             name.setObjectName("secondary")
-            value = QLabel(str(mapping[index]) if index < len(mapping) else "—")
-            if index >= len(mapping):
-                value.setObjectName("secondary")
-            value.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+            target = QSpinBox()
+            target.setRange(1, 5)
+            target.setValue(int(mapping[index]) if index < len(mapping) else 1)
+            target.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
             self.button_grid.addWidget(name, index, 0)
-            self.button_grid.addWidget(value, index, 1)
+            self.button_grid.addWidget(target, index, 1)
+            self.button_targets.append(target)
         self.button_grid.setColumnStretch(0, 1)
+
+    def _apply_buttons(self):
+        values = [spin.value() for spin in self.button_targets]
+        self._call("SetButtonMap", lambda args: self._refresh_buttons(), values)
 
     def _advanced_tab(self):
         mode_card, layout = card("Mode")
@@ -310,12 +356,25 @@ class MouseWindow(QMainWindow):
         self.mode_combo.currentIndexChanged.connect(self._mode_selected)
         layout.addWidget(self.mode_combo)
 
+        profiles_card, layout = card("Profile")
+        self.profile_combo = QComboBox()
+        for index in range(1, 6):
+            self.profile_combo.addItem(f"Profile {index}", index - 1)
+        self.profile_combo.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+        self.profile_combo.currentIndexChanged.connect(self._profile_selected)
+        layout.addWidget(self.profile_combo)
+
+        device_card, layout = card("Device")
+        self.device_info = QLabel("—")
+        self.device_info.setObjectName("secondary")
+        layout.addWidget(self.device_info)
+
         about_card, layout = card("About")
         about = QLabel("Logitech HID++ Control v1 · PyQt6 · D-Bus")
         about.setObjectName("secondary")
         layout.addWidget(about)
 
-        return self._page(mode_card, about_card)
+        return self._page(mode_card, profiles_card, device_card, about_card)
 
     def _refresh_mode(self):
         self._call("GetMode", self._mode_reply)
@@ -337,6 +396,35 @@ class MouseWindow(QMainWindow):
                 return
             self._refresh_mode()
         self._call("SetMode", done, mode)
+
+    def _refresh_profiles(self):
+        self._call("GetProfiles", self._profiles_reply)
+
+    def _profiles_reply(self, arguments):
+        data = self._vars(arguments)
+        index = self.profile_combo.findData(int(data.get("active") or 0))
+        self.profile_combo.blockSignals(True)
+        self.profile_combo.setCurrentIndex(max(0, index))
+        self.profile_combo.blockSignals(False)
+
+    def _profile_selected(self, index):
+        if index < 0:
+            return
+        profile = self.profile_combo.itemData(index)
+
+        def done(arguments):
+            if not arguments or not arguments[0]:
+                self._error(f"Device rejected SetActiveProfile({profile})")
+                return
+            self._refresh_profiles()
+        self._call("SetActiveProfile", done, profile)
+
+    def _refresh_device(self):
+        self._call("GetDeviceInfo", self._device_reply)
+
+    def _device_reply(self, arguments):
+        data = self._vars(arguments)
+        self.device_info.setText(f"Model {data.get('model_id', 0)} · Firmware {data.get('fw_version', 'unknown')}")
 
     def _refresh_battery(self):
         self._call("GetBattery", self._battery_reply)
