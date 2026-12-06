@@ -62,14 +62,48 @@ QPushButton:pressed { background-color: #0d0f14; }
 QPushButton:checked { color: #00d4aa; border-color: #00d4aa; }
 QPushButton:disabled { color: #5a5f6e; border-color: #252a35; }
 QSlider { background: transparent; }
-QSlider::groove:horizontal { background: transparent; border: none; height: 4px; margin: 8px 0; }
-QSlider::sub-page:horizontal { background-color: #00d4aa; border: none; border-radius: 2px; height: 4px; margin: 8px 0; }
-QSlider::add-page:horizontal { background-color: #252a35; border: none; border-radius: 2px; height: 4px; margin: 8px 0; }
-QSlider::handle:horizontal { width: 14px; height: 14px; margin: -5px 0; border: none; border-radius: 7px; background-color: #e8eaed; }
-QSlider::handle:horizontal:hover { background-color: #00e8bb; }
-QSlider:disabled::handle:horizontal { background-color: #5a5f6e; }
-QSlider:disabled::sub-page:horizontal { background-color: #252a35; }
-QSlider:disabled::add-page:horizontal { background-color: #252a35; }
+QSlider::groove:horizontal { 
+    background: transparent; 
+    background-color: transparent; 
+    background-image: none; 
+    border: none; 
+    height: 4px; 
+    margin: 8px 0; 
+}
+QSlider::sub-page:horizontal { 
+    background-color: #00d4aa; 
+    border: none; 
+    border-radius: 2px; 
+    height: 4px; 
+    margin: 8px 0; 
+}
+QSlider::add-page:horizontal { 
+    background-color: #252a35; 
+    border: none; 
+    border-radius: 2px; 
+    height: 4px; 
+    margin: 8px 0; 
+}
+QSlider::handle:horizontal { 
+    width: 14px; 
+    height: 14px; 
+    margin: -5px 0; 
+    border: none; 
+    border-radius: 7px; 
+    background-color: #e8eaed; 
+}
+QSlider::handle:horizontal:hover { 
+    background-color: #00e8bb; 
+}
+QSlider:disabled::handle:horizontal { 
+    background-color: #5a5f6e; 
+}
+QSlider:disabled::sub-page:horizontal { 
+    background-color: #252a35; 
+}
+QSlider:disabled::add-page:horizontal { 
+    background-color: #252a35; 
+}
 QScrollBar:vertical { background: transparent; width: 8px; }
 QScrollBar::handle:vertical { background-color: #252a35; border-radius: 4px; min-height: 32px; }
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; background: none; }
