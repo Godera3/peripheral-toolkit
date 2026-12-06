@@ -39,7 +39,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "headset"))
 from headset import core, settings
 
 from PyQt6.QtCore import QObject, QRunnable, Qt, QThreadPool, QTimer, pyqtSignal
-from PyQt6.QtGui import QFont
+from PyQt6.QtGui import QFont, QIcon
 from PyQt6.QtWidgets import (QApplication, QButtonGroup, QColorDialog, QFrame, QHBoxLayout, QLabel,
                              QMainWindow, QPushButton, QSizePolicy, QSlider, QVBoxLayout, QWidget)
 
@@ -131,6 +131,7 @@ class HeadsetWindow(QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle("Razer Barracuda X Chroma")
+        self.setWindowIcon(QIcon(str(Path(__file__).resolve().parent / "razer.webp")))
         self.setMinimumSize(640, 560)
         self._settings = settings.load()
         self._service_active = False
@@ -141,7 +142,7 @@ class HeadsetWindow(QMainWindow):
         self.setCentralWidget(root)
         column = QVBoxLayout(root)
         column.setContentsMargins(24, 24, 24, 24)
-        column.setSpacing(16)
+        column.setSpacing(28)
 
         header = QWidget()
         header_row = QHBoxLayout(header)
@@ -328,6 +329,8 @@ class HeadsetWindow(QMainWindow):
 
     def _service_reply(self, active):
         self._service_active = bool(active)
+        # If daemon is running, mode must be "auto" (daemon only runs in auto).
+        # If daemon stopped, use stored mode (could be auto/on/off).
         mode = "auto" if active else self._settings.get("sidetone_mode", "off")
         self.sidetone_modes.blockSignals(True)
         for button in self.sidetone_modes.buttons():

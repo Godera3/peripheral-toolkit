@@ -5,7 +5,7 @@ Contract extracted from mouse/daemon/hidpp_daemon.py (session bus):
 
   DBUS_NAME      = "com.logitech.HIDppDaemon"
   DBUS_PATH      = "/com/logitech/HIDppDaemon"
-  DBUS_INTERFACE = "com.logitech.HIDppDaemon"
+  DBUS_INTERFACE = "com.logitech.HIDppDaemon
 
   @dbus.service.method:
     GetBattery()                          -> a{sv}  {level, charging, connected}
@@ -25,12 +25,13 @@ Contract extracted from mouse/daemon/hidpp_daemon.py (session bus):
     BatteryChanged(a{sv}), DPIChanged(a{sv}), ModeChanged(s)
 """
 import sys
+from pathlib import Path
 
 from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtDBus import QDBusConnection, QDBusInterface, QDBusMessage, QDBusPendingCallWatcher, QDBusPendingReply
-from PyQt6.QtGui import QFont
+from PyQt6.QtGui import QFont, QIcon
 from PyQt6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QComboBox, QFrame, QGridLayout,
-                             QHBoxLayout, QLabel, QMainWindow, QMessageBox, QPushButton, QScrollArea,
+                             QHBoxLayout, QLabel, QMainWindow, QMessageBox, QPushButton,
                              QSizePolicy, QSpinBox, QTabWidget, QVBoxLayout, QWidget)
 
 DBUS_NAME = "com.logitech.HIDppDaemon"
@@ -61,18 +62,18 @@ QCheckBox:hover { color: #e8eaed; }
 QCheckBox::indicator { width: 16px; height: 16px; border: 1px solid #252a35; border-radius: 4px; background-color: #14171e; }
 QCheckBox::indicator:hover { background-color: #1a1e28; }
 QCheckBox::indicator:checked { background-color: #00d4aa; border-color: #00d4aa; }
-QSpinBox, QComboBox { background-color: #14171e; border: 1px solid #252a35; border-radius: 6px; color: #e8eaed; font-size: 13px; padding: 8px 16px; }
-QSpinBox:hover, QComboBox:hover { background-color: #1a1e28; }
-QSpinBox:disabled, QComboBox:disabled { color: #5a5f6e; }
-QComboBox QAbstractItemView { background-color: #14171e; border: 1px solid #252a35; color: #e8eaed; selection-background-color: #1a1e28; selection-color: #00d4aa; }
+QSpinBox, QComboBox { background-color: #14171e; border: 1px solid #252a35; border-radius: 6px; color: #e8eaed; font-size: 13px; padding: 8px 36px 8px 16px; min-height: 24px; }
+QSpinBox:hover, QComboBox:hover { background-color: #1a1e28; border-color: #3a4050; }
+QSpinBox:focus, QComboBox:focus { border-color: #00d4aa; }
+QSpinBox:disabled, QComboBox:disabled { color: #5a5f6e; border-color: #252a35; }
+QComboBox::drop-down { border: none; width: 28px; }
+QComboBox::down-arrow { image: none; border-left: 5px solid transparent; border-right: 5px solid transparent; border-top: 6px solid #9aa4b2; margin-right: 8px; }
+QComboBox::down-arrow:hover { border-top-color: #00d4aa; }
+QComboBox QAbstractItemView { background-color: #14171e; border: 1px solid #252a35; border-radius: 6px; color: #e8eaed; selection-background-color: #1a1e28; selection-color: #00d4aa; padding: 4px; outline: none; }
+QComboBox QAbstractItemView::item { padding: 8px 12px; border-radius: 4px; margin: 1px; }
+QComboBox QAbstractItemView::item:hover { background-color: #1a1e28; }
+QComboBox QAbstractItemView::item:selected { background-color: #00d4aa; color: #0d0f14; }
 QSpinBox::up-button, QSpinBox::down-button { width: 0; border: none; }
-QScrollArea { border: none; background: transparent; }
-QScrollArea > QWidget > QWidget { background: transparent; }
-QScrollBar:vertical { background: transparent; width: 8px; }
-QScrollBar::handle:vertical { background-color: #252a35; border-radius: 4px; min-height: 32px; }
-QScrollBar::handle:vertical:hover { background-color: #5a5f6e; }
-QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; background: none; }
-QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: none; }
 QTabWidget::pane { border: none; }
 QTabBar::tab { background: transparent; color: #9aa4b2; font-size: 13px; font-weight: 500; padding: 8px 16px; margin-right: 8px; border-bottom: 2px solid transparent; }
 QTabBar::tab:hover { color: #e8eaed; }
@@ -101,7 +102,7 @@ class MouseWindow(QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle("Logitech G Pro X Superlight 2 SE")
-        self.setMinimumSize(640, 560)
+        self.setWindowIcon(QIcon(str(Path(__file__).resolve().parent / "logitech.png")))
         self._lod = 2
         self._dpi_x = 0
         self._error_text = ""
@@ -160,24 +161,9 @@ class MouseWindow(QMainWindow):
         battery_timer.timeout.connect(self._refresh_battery)
         battery_timer.start(10000)
 
-    def _page(self, *cards, center=False):
-        page = QWidget()
-        layout = QVBoxLayout(page)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(24)
-        if center:
-            layout.addStretch()
-        fills = False
-        for card_frame in cards:
-            layout.addWidget(card_frame)
-            fills = fills or card_frame.sizePolicy().verticalPolicy() == QSizePolicy.Policy.Expanding
-        if not fills:
-            layout.addStretch()
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        scroll.setWidget(page)
-        return scroll
+        root.layout().activate()
+        hint = root.sizeHint()
+        self.setFixedSize(max(640, hint.width()), max(620, hint.height()))
 
     def _call(self, method, on_done, *args):
         watcher = QDBusPendingCallWatcher(self.iface.asyncCall(method, *args), self)
@@ -209,7 +195,12 @@ class MouseWindow(QMainWindow):
         self._set_status(self._error_text)
 
     def _dpi_tab(self):
-        dpi_card, layout = card("Current DPI")
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(28)
+
+        dpi_card, card_layout = card("Current DPI")
         row = QHBoxLayout()
         row.setSpacing(16)
         self.dpi_value = QLabel("—")
@@ -220,16 +211,18 @@ class MouseWindow(QMainWindow):
         refresh.setToolTip("Refresh")
         refresh.clicked.connect(self._refresh_dpi)
         row.addWidget(refresh)
-        layout.addLayout(row)
+        card_layout.addLayout(row)
+        layout.addWidget(dpi_card)
 
-        presets_card, layout = card("Presets")
+        presets_card, card_layout = card("Presets")
         self.preset_row = QHBoxLayout()
-        self.preset_row.setSpacing(16)
-        layout.addLayout(self.preset_row)
+        self.preset_row.setSpacing(12)
+        card_layout.addLayout(self.preset_row)
         self.presets = QButtonGroup(self)
         self.presets.setExclusive(True)
+        layout.addWidget(presets_card)
 
-        custom_card, layout = card("Custom")
+        custom_card, card_layout = card("Custom")
         row = QHBoxLayout()
         row.setSpacing(16)
         self.custom_dpi = QSpinBox()
@@ -237,20 +230,25 @@ class MouseWindow(QMainWindow):
         self.custom_dpi.setSingleStep(50)
         self.custom_dpi.setValue(1600)
         self.custom_dpi.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+        self.custom_dpi.setMinimumHeight(40)
         self.lod_combo = QComboBox()
         for lod in (1, 2, 3):
             self.lod_combo.addItem(f"LOD {lod}", lod)
+        self.lod_combo.setMinimumHeight(40)
         apply_button = QPushButton("Apply")
         apply_button.setObjectName("accent")
+        apply_button.setMinimumHeight(40)
         apply_button.clicked.connect(self._apply_custom)
         row.addWidget(self.custom_dpi, 1)
         row.addWidget(self.lod_combo)
         row.addWidget(apply_button)
-        layout.addLayout(row)
+        card_layout.addLayout(row)
         self.persist_check = QCheckBox("Persist DPI in host mode")
-        layout.addWidget(self.persist_check)
+        card_layout.addWidget(self.persist_check)
+        layout.addWidget(custom_card)
 
-        return self._page(dpi_card, presets_card, custom_card)
+        layout.addStretch()
+        return page
 
     def _refresh_dpi(self):
         self._call("GetDPI", self._dpi_reply)
@@ -304,10 +302,15 @@ class MouseWindow(QMainWindow):
         self._write_dpi(self.custom_dpi.value())
 
     def _advanced_tab(self):
-        mode_card, layout = card("Mode and Profile")
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(28)
+
+        mode_card, card_layout = card("Mode and Profile")
         grid = QGridLayout()
         grid.setHorizontalSpacing(24)
-        grid.setVerticalSpacing(8)
+        grid.setVerticalSpacing(12)
         grid.setContentsMargins(0, 0, 0, 0)
 
         mode_label = QLabel("CONTROL MODE")
@@ -318,11 +321,13 @@ class MouseWindow(QMainWindow):
         self.mode_combo.addItem("Onboard (stored on mouse)", "onboard")
         self.mode_combo.addItem("Host (controlled by PC)", "host")
         self.mode_combo.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+        self.mode_combo.setMinimumHeight(40)
         self.mode_combo.currentIndexChanged.connect(self._mode_selected)
         self.profile_combo = QComboBox()
         for index in range(1, 6):
             self.profile_combo.addItem(f"Profile {index}", index - 1)
         self.profile_combo.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+        self.profile_combo.setMinimumHeight(40)
         self.profile_combo.currentIndexChanged.connect(self._profile_selected)
 
         grid.addWidget(mode_label, 0, 0)
@@ -331,12 +336,13 @@ class MouseWindow(QMainWindow):
         grid.addWidget(self.profile_combo, 1, 1)
         grid.setColumnStretch(0, 1)
         grid.setColumnStretch(1, 1)
-        layout.addLayout(grid)
+        card_layout.addLayout(grid)
+        layout.addWidget(mode_card)
 
-        device_card, layout = card("Device")
+        device_card, card_layout = card("Device")
         grid = QGridLayout()
         grid.setHorizontalSpacing(24)
-        grid.setVerticalSpacing(8)
+        grid.setVerticalSpacing(12)
         grid.setContentsMargins(0, 0, 0, 0)
         self.model_value = QLabel("—")
         self.firmware_value = QLabel("—")
@@ -346,9 +352,13 @@ class MouseWindow(QMainWindow):
             grid.addWidget(key_label, row, 0)
             grid.addWidget(value, row, 1)
         grid.setColumnStretch(1, 1)
-        layout.addLayout(grid)
+        card_layout.addLayout(grid)
+        layout.addWidget(device_card)
 
-        return self._page(mode_card, device_card, center=True)
+        layout.addStretch()
+        # Ensure page takes full width
+        page.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+        return page
 
     def _refresh_mode(self):
         self._call("GetMode", self._mode_reply)
