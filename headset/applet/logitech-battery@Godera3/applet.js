@@ -184,66 +184,64 @@ LogitechBatteryApplet.prototype = {
             let cap_path = this._findBatteryPath("capacity");
             let status_path = this._findBatteryPath("status");
 
-            if (!cap_path || !status_path) {
-                this._setDisconnectedState(_("Mouse not detected"));
-                return;
-            }
+            if (cap_path && status_path) {
+                let status_file = Gio.file_new_for_path(status_path);
+                let [sOk, sContents] = status_file.load_contents(null);
+                if (sOk) {
+                    let status = sContents.toString().trim();
+                    let isUnknown = (status === "Unknown" || status === "");
+                    let isCharging = (status === "Charging");
+                    let isFull = (status === "Full");
+                    let isDischarging = (status === "Discharging");
 
-            let status_file = Gio.file_new_for_path(status_path);
-            let [sOk, sContents] = status_file.load_contents(null);
-            if (!sOk) {
-                this._setDisconnectedState(_("Cannot read status"));
-                return;
-            }
-            let status = sContents.toString().trim();
+                    if (!isUnknown) {
+                        let file = Gio.file_new_for_path(cap_path);
+                        let [ok, contents] = file.load_contents(null);
+                        if (ok) {
+                            let level = parseInt(contents.toString().trim());
+                            if (!isNaN(level)) {
+                                level = Math.max(0, Math.min(100, level));
 
-            let isUnknown = (status === "Unknown" || status === "");
-            let isCharging = (status === "Charging");
-            let isFull = (status === "Full");
-            let isDischarging = (status === "Discharging");
+                                this._updateIconAndLabel(level + "%", isCharging, true);
+                                this._batteryLabel.label.set_text(_("Battery: ") + level + "%");
 
-            if (isUnknown) {
-                this._setDisconnectedState(_("Mouse turned off"));
-                return;
-            }
+                                let statusText = _("Status: ");
+                                if (isCharging) {
+                                    statusText += _("Charging") + " ⚡";
+                                } else if (isFull) {
+                                    statusText += _("Full");
+                                } else if (isDischarging) {
+                                    statusText += _("Discharging");
+                                } else {
+                                    statusText += status;
+                                }
+                                this._statusLabel.label.set_text(statusText);
 
-            let file = Gio.file_new_for_path(cap_path);
-            let [ok, contents] = file.load_contents(null);
-            if (!ok) {
-                this._setDisconnectedState(_("Cannot read capacity"));
-                return;
-            }
-
-            let level = parseInt(contents.toString().trim());
-            if (isNaN(level)) {
-                this._setDisconnectedState(_("Invalid data"));
-                return;
-            }
-
-            level = Math.max(0, Math.min(100, level));
-
-            this._updateIconAndLabel(level + "%", isCharging, true);
-            this._batteryLabel.label.set_text(_("Battery: ") + level + "%");
-
-            let statusText = _("Status: ");
-            if (isCharging) {
-                statusText += _("Charging") + " ⚡";
-            } else if (isFull) {
-                statusText += _("Full");
-            } else if (isDischarging) {
-                statusText += _("Discharging");
+                                this._checkNotifications(level, isCharging);
+                                // fall through to reschedule
+                            } else {
+                                this._setDisconnectedState(_("Invalid data"));
+                            }
+                        } else {
+                            this._setDisconnectedState(_("Cannot read capacity"));
+                        }
+                    } else {
+                        this._setDisconnectedState(_("Mouse turned off"));
+                    }
+                } else {
+                    this._setDisconnectedState(_("Cannot read status"));
+                }
             } else {
-                statusText += status;
+                this._setDisconnectedState(_("Mouse not detected"));
             }
-            this._statusLabel.label.set_text(statusText);
-
-            this._checkNotifications(level, isCharging);
-
         } catch (e) {
             global.logError("Logitech Battery: " + e.message);
             this._setDisconnectedState(_("Error reading battery"));
         }
 
+        // Always reschedule so the applet self-recovers when the mouse wakes,
+        // instead of dying on the first sleep/disconnect and waiting for a
+        // manual "Refresh Now" click.
         this._timeout = Mainloop.timeout_add_seconds(this.pollInterval, this._updateBattery.bind(this));
     },
 
