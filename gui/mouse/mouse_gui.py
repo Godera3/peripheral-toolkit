@@ -672,6 +672,7 @@ class MouseWindow(QMainWindow):
         self._lod = 2
         self._dpi_x = 0
         self._error_text = ""
+        self._mode_init_done = False
 
         self.iface = QDBusInterface(DBUS_NAME, DBUS_PATH, DBUS_INTERFACE, QDBusConnection.sessionBus(), self)
         if not self.iface.isValid():
@@ -891,6 +892,8 @@ class MouseWindow(QMainWindow):
         card_layout.addLayout(row)
         self.persist_check = Switch("Persist DPI in host mode")
         self.persist_check.setToolTip("Writes with SetDPIPersistent and keeps the mouse in host mode")
+        # Default to checked since we default to Host mode
+        self.persist_check.setChecked(True)
         card_layout.addWidget(self.persist_check, 0, Qt.AlignmentFlag.AlignLeft)
         layout.addWidget(custom_card)
 
@@ -969,6 +972,8 @@ class MouseWindow(QMainWindow):
         self.mode_combo = Combo()
         self.mode_combo.addItem("Onboard (stored on mouse)", "onboard")
         self.mode_combo.addItem("Host (controlled by PC)", "host")
+        # Default to Host mode so DPI writes work; Onboard rejects DPI changes.
+        self.mode_combo.setCurrentIndex(self.mode_combo.findData("host"))
         self.mode_combo.currentIndexChanged.connect(self._mode_selected)
         self.profile_combo = Combo()
         for index in range(1, 6):
@@ -1021,15 +1026,32 @@ class MouseWindow(QMainWindow):
         self._call("GetMode", self._mode_reply)
 
     def _mode_reply(self, arguments):
-        index = self.mode_combo.findData(arguments[0] if arguments else "unknown")
-        self.mode_combo.blockSignals(True)
-        self.mode_combo.setCurrentIndex(index)
-        self.mode_combo.blockSignals(False)
+        mode = arguments[0] if arguments else "host"
+        # On first reply (startup), force Host mode so DPI controls work.
+        # After that, respect the user's explicit choice.
+        if not self._mode_init_done:
+            self._mode_init_done = True
+            target_mode = "host"
+            index = self.mode_combo.findData(target_mode)
+            self.mode_combo.blockSignals(True)
+            self.mode_combo.setCurrentIndex(index)
+            self.mode_combo.blockSignals(False)
+            self._sync_persist_to_mode(target_mode)
+            if mode != target_mode:
+                self._call("SetMode", lambda _: self._refresh_mode(), target_mode)
+        else:
+            # After startup, respect whatever mode the daemon reports
+            index = self.mode_combo.findData(mode)
+            self.mode_combo.blockSignals(True)
+            self.mode_combo.setCurrentIndex(index)
+            self.mode_combo.blockSignals(False)
+            self._sync_persist_to_mode(mode)
 
     def _mode_selected(self, index):
         if index < 0:
             return
         mode = self.mode_combo.itemData(index)
+        self._sync_persist_to_mode(mode)
 
         def done(arguments):
             if not arguments or not arguments[0]:
@@ -1037,6 +1059,20 @@ class MouseWindow(QMainWindow):
                 return
             self._refresh_mode()
         self._call("SetMode", done, mode)
+
+    def _sync_persist_to_mode(self, mode):
+        """Persist only makes sense in Host mode. Onboard rejects DPI writes."""
+        is_host = mode == "host"
+        self.persist_check.setEnabled(is_host)
+        if not is_host:
+            self.persist_check.setChecked(False)
+        else:
+            # In Host mode, default to checked (persist writes) but respect
+            # user's explicit uncheck if they already changed it.
+            # Only auto-check on startup/first-entry; use a flag to track.
+            if not hasattr(self, '_persist_auto_checked'):
+                self.persist_check.setChecked(True)
+                self._persist_auto_checked = True
 
     def _refresh_profiles(self):
         self._call("GetProfiles", self._profiles_reply)
