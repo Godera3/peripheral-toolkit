@@ -1,5 +1,5 @@
 """
-Logitech G Pro X Superlight 2 SE — PyQt6 control GUI (v2, visual upgrade).
+Logitech G Pro X Superlight 2 SE — PyQt6 control GUI (v2).
 
 Contract extracted from mouse/daemon/hidpp_daemon.py (session bus):
 
@@ -23,449 +23,628 @@ Contract extracted from mouse/daemon/hidpp_daemon.py (session bus):
 
   @dbus.service.signal:
     BatteryChanged(a{sv}), DPIChanged(a{sv}), ModeChanged(s)
-
-Layout: fixed-size window, left sidebar (identity, navigation, battery) + stacked pages
-(Dashboard / DPI & Performance / Device). Every page is its own QWidget with a vertical
-layout, so cards can never overlap or run past the content width.
 """
 import math
 import sys
 from pathlib import Path
 
-from PyQt6.QtCore import QEasingCurve, QPointF, QRectF, QSize, Qt, QTimer, QVariantAnimation
+from PyQt6.QtCore import QEasingCurve, QPointF, QRect, QRectF, QSize, Qt, QTimer, QVariantAnimation
 from PyQt6.QtDBus import QDBusConnection, QDBusInterface, QDBusMessage, QDBusPendingCallWatcher, QDBusPendingReply
-from PyQt6.QtGui import (QBrush, QColor, QFont, QIcon, QLinearGradient, QPainter, QPainterPath, QPen,
-                         QPixmap, QRadialGradient)
-from PyQt6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QComboBox, QFrame, QGraphicsDropShadowEffect,
-                             QGridLayout, QHBoxLayout, QLabel, QMainWindow, QMessageBox, QPushButton,
-                             QSizePolicy, QSpinBox, QTabWidget, QVBoxLayout, QWidget)
+from PyQt6.QtGui import (QColor, QFont, QFontMetrics, QIcon, QLinearGradient, QPainter, QPainterPath,
+                         QPalette, QPen, QRadialGradient)
+from PyQt6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QComboBox, QFrame, QGridLayout,
+                             QHBoxLayout, QLabel, QMainWindow, QMessageBox, QPushButton,
+                             QSizePolicy, QSpinBox, QStyledItemDelegate, QTabWidget, QVBoxLayout, QWidget)
 
 DBUS_NAME = "com.logitech.HIDppDaemon"
 DBUS_PATH = "/com/logitech/HIDppDaemon"
 DBUS_INTERFACE = "com.logitech.HIDppDaemon"
 
+WINDOW_WIDTH, WINDOW_HEIGHT = 880, 670
+SIDEBAR_WIDTH, STATUS_HEIGHT = 240, 34
+
 ACCENT = "#00d4aa"
-ACCENT_HI = "#2df0cb"
-ACCENT_LO = "#00a98a"
-CYAN = "#38e1ff"
-OK = "#22c55e"
-BAD = "#ef4444"
-AMBER = "#fbbf24"
-TEXT = "#eef1f5"
-DIM = "#9aa4b2"
-MUTED = "#636a79"
+ACCENT_BRIGHT = "#35f0c8"
+ACCENT_DEEP = "#00b894"
+ON_ACCENT = "#03140f"
+TEXT = "#eef2f7"
+TEXT_SOFT = "#aab5c6"
+TEXT_MUTED = "#7c889b"
+TEXT_OFF = "#4d586b"
+LINK_UP, LINK_DOWN, WARN = "#35e08a", "#ff5d6c", "#ffb547"
 
-WINDOW_SIZE = (880, 620)
-SIDEBAR_W = 232
-STRIP_H = 40
+KEYBOARD_FOCUS = (Qt.FocusReason.TabFocusReason, Qt.FocusReason.BacktabFocusReason,
+                  Qt.FocusReason.ShortcutFocusReason)
 
-_QSS = """
-QMainWindow, QDialog, QMessageBox { background-color: #07090d; }
-QWidget { font-family: "Inter", "Ubuntu", "Noto Sans", "DejaVu Sans", sans-serif; }
-QLabel { color: @text; font-size: 13px; font-weight: 400; background: transparent; }
-QLabel#section { color: @muted; font-size: 11px; font-weight: 700; }
-QLabel#device { color: @text; font-size: 13px; font-weight: 800; }
-QLabel#value { color: @text; font-size: 22px; font-weight: 700; }
-QLabel#value-accent { color: @accent_hi; font-size: 22px; font-weight: 800; }
-QLabel#readout { color: @text; font-size: 17px; font-weight: 700; }
-QLabel#secondary { color: @dim; }
-QLabel#status { color: #f87171; font-size: 12px; font-weight: 600; }
-
-QToolTip { background-color: #12151c; color: @text; border: 1px solid rgba(255,255,255,40); border-radius: 6px; padding: 6px 8px; }
-
-QFrame#sidebar { background-color: rgba(255,255,255,7); border: none; border-right: 1px solid rgba(255,255,255,16); }
-QFrame#logo { background-color: rgba(255,255,255,10); border: 1px solid rgba(255,255,255,22); border-radius: 14px; }
-QFrame#statusbar { background-color: rgba(0,0,0,70); border: none; border-top: 1px solid rgba(255,255,255,12); }
-QFrame#card { background-color: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 rgba(255,255,255,15), stop:1 rgba(255,255,255,6)); border: 1px solid rgba(255,255,255,20); border-radius: 16px; }
-QFrame#card:hover { border-color: rgba(0,212,170,70); }
-QFrame#tile { background-color: rgba(0,0,0,60); border: 1px solid rgba(255,255,255,14); border-radius: 12px; }
-
-QPushButton { background-color: rgba(255,255,255,10); border: 1px solid rgba(255,255,255,24); border-radius: 10px; color: @text; font-size: 13px; font-weight: 600; padding: 9px 16px; }
-QPushButton:hover { background-color: rgba(255,255,255,20); border-color: rgba(255,255,255,46); }
-QPushButton:focus { border-color: @accent_hi; }
-QPushButton:pressed { background-color: rgba(0,0,0,90); border-color: rgba(255,255,255,26); padding-top: 10px; padding-bottom: 8px; }
-QPushButton:checked { background-color: rgba(0,212,170,46); border-color: @accent; color: @accent_hi; }
-QPushButton:disabled { background-color: rgba(255,255,255,5); border-color: rgba(255,255,255,10); color: #454b5a; }
-
-QPushButton#accent { background-color: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 @accent_hi, stop:1 @accent_lo); border: 1px solid @accent_hi; color: #03140f; font-weight: 800; }
-QPushButton#accent:hover { background-color: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #6ff7de, stop:1 @accent); border-color: #6ff7de; }
-QPushButton#accent:pressed { background-color: @accent_lo; border-color: @accent_lo; }
-QPushButton#accent:disabled { background-color: rgba(255,255,255,8); border-color: rgba(255,255,255,10); color: #454b5a; }
-
-QPushButton#icon { min-width: 38px; max-width: 38px; min-height: 38px; max-height: 38px; padding: 0; border-radius: 19px; font-size: 16px; }
-
-QPushButton#pill { border-radius: 19px; min-height: 20px; padding: 9px 12px; font-size: 14px; }
-QPushButton#pill:checked { background-color: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 @accent_hi, stop:1 @accent_lo); border-color: @accent_hi; color: #03140f; font-weight: 800; }
-QPushButton#pill:checked:hover { border-color: #ffffff; }
-
-QPushButton#nav { background-color: transparent; border: 1px solid transparent; border-radius: 12px; color: @dim; text-align: left; padding: 11px 14px; font-size: 13px; font-weight: 600; }
-QPushButton#nav:hover { background-color: rgba(255,255,255,12); color: @text; }
-QPushButton#nav:focus { border-color: rgba(0,212,170,120); }
-QPushButton#nav:checked { background-color: rgba(0,212,170,30); border-color: rgba(0,212,170,90); color: @accent_hi; }
-
-QCheckBox { background: transparent; }
-QSpinBox, QComboBox { background-color: rgba(0,0,0,70); border: 1px solid rgba(255,255,255,24); border-radius: 10px; color: @text; font-size: 14px; font-weight: 600; padding: 8px 36px 8px 14px; min-height: 24px; }
-QSpinBox:hover, QComboBox:hover { background-color: rgba(0,0,0,40); border-color: rgba(255,255,255,50); }
-QSpinBox:focus, QComboBox:focus { border-color: @accent_hi; }
-QSpinBox:disabled, QComboBox:disabled { color: #454b5a; border-color: rgba(255,255,255,10); }
-QComboBox::drop-down { border: none; width: 28px; }
-QComboBox::down-arrow { image: none; border-left: 5px solid transparent; border-right: 5px solid transparent; border-top: 6px solid @dim; margin-right: 8px; }
-QComboBox::down-arrow:hover { border-top-color: @accent_hi; }
-QComboBox QAbstractItemView { background-color: #12151c; border: 1px solid rgba(255,255,255,30); border-radius: 10px; color: @text; selection-background-color: rgba(255,255,255,16); selection-color: @accent_hi; padding: 4px; outline: none; }
-QComboBox QAbstractItemView::item { padding: 8px 12px; border-radius: 6px; margin: 1px; }
-QComboBox QAbstractItemView::item:hover { background-color: rgba(255,255,255,16); }
-QComboBox QAbstractItemView::item:selected { background-color: @accent; color: #03140f; }
-QSpinBox::up-button, QSpinBox::down-button { width: 0; border: none; }
-QLineEdit { background-color: rgba(0,0,0,70); border: 1px solid rgba(255,255,255,24); border-radius: 8px; color: @text; padding: 4px 8px; selection-background-color: @accent; }
-
+STYLESHEET = """
+QWidget { font-family: "Inter", "Ubuntu", "Cantarell", "Noto Sans"; }
+QMainWindow { background-color: #07090d; }
+QLabel { color: #eef2f7; font-size: 13px; font-weight: 400; background: transparent; }
+QLabel#section { color: #7c889b; font-size: 11px; font-weight: 700; }
+QLabel#section[tone="idle"] { color: #6fae9f; }
+QLabel#section[role="title"] { color: #cbd5e4; font-size: 12px; }
+QLabel#device { color: #eef2f7; font-size: 15px; font-weight: 800; }
+QLabel#value { color: #eef2f7; font-size: 22px; font-weight: 700; }
+QLabel#value-accent { color: #00d4aa; font-size: 22px; font-weight: 700; }
+QLabel#value-accent[role="hero"] { font-size: 36px; font-weight: 800; }
+QLabel#secondary[role="hero"] { color: #4d586b; font-size: 36px; font-weight: 800; }
+QLabel#value-accent[role="detail"] { color: #aab5c6; font-size: 13px; font-weight: 600; }
+QLabel#secondary { color: #aab5c6; }
+QLabel#value-accent[level="warn"] { color: #ffb547; }
+QLabel#value-accent[level="low"] { color: #ff5d6c; }
+QLabel#value-accent:disabled, QLabel#secondary:disabled { color: #4d586b; }
+QLabel#status { color: #ff6b7a; font-size: 11px; font-weight: 700; }
+QLabel#info { color: #eef2f7; font-size: 15px; font-weight: 600; }
+QFrame#card { background-color: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #161e2b, stop:1 #0f141e);
+              border: 1px solid #232c3c; border-radius: 14px; }
+QFrame#card:hover { border-color: #314056; }
+QFrame#divider { background-color: #232c3c; border: none; }
+QFrame#statusbar { background-color: #06080c; border: none; border-top: 1px solid #1a2130; }
+QSpinBox#dpi { background-color: #0a0e15; border: 1px solid #263042; border-radius: 10px; color: #eef2f7;
+               font-size: 17px; font-weight: 700; padding: 0 8px; selection-background-color: #00d4aa;
+               selection-color: #03140f; }
+QSpinBox#dpi:hover { border-color: #3a4960; }
+QSpinBox#dpi:focus { border-color: #00d4aa; }
+QSpinBox#dpi:disabled { color: #4d586b; }
+QSpinBox#dpi::up-button, QSpinBox#dpi::down-button { width: 0; border: none; }
+QComboBox { background-color: #0a0e15; border: 1px solid #263042; border-radius: 10px; color: #eef2f7;
+            font-size: 13px; font-weight: 600; padding: 0 2px 0 14px; }
+QComboBox:hover { border-color: #3a4960; background-color: #0d121b; }
+QComboBox:focus, QComboBox:on { border-color: #00d4aa; }
+QComboBox:disabled { color: #4d586b; }
+QComboBox::drop-down { border: none; width: 30px; }
+QComboBox::down-arrow { image: none; width: 0; height: 0; }
+QComboBox QAbstractItemView { background-color: #121926; border: 1px solid #2c3a4e; color: #eef2f7;
+                              padding: 4px; outline: none; selection-background-color: #12413a;
+                              selection-color: #35f0c8; }
+QComboBox QAbstractItemView::item { min-height: 30px; padding: 0 10px; }
 QTabWidget::pane { border: none; background: transparent; }
-QScrollBar:vertical { background: transparent; width: 8px; }
-QScrollBar::handle:vertical { background-color: rgba(255,255,255,40); border-radius: 4px; min-height: 32px; }
-QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; background: none; }
-QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: none; }
+QToolTip { background-color: #182030; color: #eef2f7; border: 1px solid #2c3a4e; padding: 6px 8px; font-size: 12px; }
+QMessageBox { background-color: #10151f; }
+QMessageBox QPushButton { background-color: #182030; color: #eef2f7; border: 1px solid #2c3a4e;
+                          border-radius: 8px; padding: 6px 18px; }
+QMessageBox QPushButton:hover { border-color: #00d4aa; }
 """
 
-# Stylesheet uses @tokens swapped out below. Editing the palette means changing the
-# ACCENT constants at the top, not hunting through the QSS.
-STYLESHEET = (_QSS.replace("@accent_hi", ACCENT_HI).replace("@accent_lo", ACCENT_LO).replace("@accent", ACCENT)
-              .replace("@text", TEXT).replace("@dim", DIM).replace("@muted", MUTED))
+
+def tint(color, alpha):
+    result = QColor(color)
+    result.setAlpha(max(0, min(255, int(alpha))))
+    return result
 
 
-def mix(a, b, t):
-    a, b = QColor(a), QColor(b)
-    t = max(0.0, min(1.0, t))
-    return QColor(round(a.red() + (b.red() - a.red()) * t), round(a.green() + (b.green() - a.green()) * t),
-                  round(a.blue() + (b.blue() - a.blue()) * t), round(a.alpha() + (b.alpha() - a.alpha()) * t))
+def antialiased(widget):
+    painter = QPainter(widget)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    return painter
 
 
-def make_pen(color, width):
-    pen = QPen()
-    pen.setBrush(color if isinstance(color, QBrush) else QBrush(QColor(color)))
-    pen.setWidthF(width)
-    pen.setCapStyle(Qt.PenCapStyle.RoundCap)
-    pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
-    return pen
+def sized_font(widget, pixels, weight=QFont.Weight.DemiBold, spacing=0.0):
+    font = QFont(widget.font())
+    font.setPixelSize(pixels)
+    font.setWeight(weight)
+    font.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, spacing)
+    return font
 
 
-def fill(painter, color):
-    painter.setPen(Qt.PenStyle.NoPen)
-    painter.setBrush(color if isinstance(color, QBrush) else QBrush(QColor(color)))
+def bloom(painter, rect, radius, color, strength=1.0):
+    # QSS has no box-shadow; stacked outlines give the glow without a QGraphicsEffect repaint cost
+    painter.setBrush(Qt.BrushStyle.NoBrush)
+    for spread, alpha in ((1.0, 80), (2.0, 42), (3.2, 18)):
+        painter.setPen(QPen(tint(color, alpha * strength), 1.3))
+        painter.drawRoundedRect(rect.adjusted(-spread, -spread, spread, spread), radius + spread, radius + spread)
 
 
-def repolish(widget):
-    widget.style().unpolish(widget)
-    widget.style().polish(widget)
+class Tween:
+    """Eased float that repaints its widget; snaps while hidden so first paint is already correct."""
 
-
-def spaced(label, px=1.2):
-    font = label.font()
-    font.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, px)
-    label.setFont(font)
-    return label
-
-
-def glow(widget, color=ACCENT, blur=28, alpha=120, dy=0):
-    effect = QGraphicsDropShadowEffect(widget)
-    effect.setBlurRadius(blur)
-    effect.setOffset(0, dy)
-    tint = QColor(color)
-    tint.setAlpha(alpha)
-    effect.setColor(tint)
-    widget.setGraphicsEffect(effect)
-
-
-def dpi_fraction(dpi, low=100, high=25600):
-    # Log scale: 400-3200 is where people actually live; linear would pin the
-    # gauge needle at the start and make high DPIs indistinguishable.
-    if dpi <= low:
-        return 0.0
-    return min(1.0, math.log(dpi / low) / math.log(high / low))
-
-
-def glyph(kind, color, size=18):
-    ratio = 2
-    pixmap = QPixmap(size * ratio, size * ratio)
-    pixmap.fill(Qt.GlobalColor.transparent)
-    pixmap.setDevicePixelRatio(ratio)
-    p = QPainter(pixmap)
-    p.setRenderHint(QPainter.RenderHint.Antialiasing)
-    p.setPen(make_pen(color, 1.6))
-    p.setBrush(Qt.BrushStyle.NoBrush)
-    if kind == "dash":
-        for x, y in ((2, 2), (10, 2), (2, 10), (10, 10)):
-            p.drawRoundedRect(QRectF(x, y, 6, 6), 1.8, 1.8)
-    elif kind == "dpi":
-        p.drawArc(QRectF(2.5, 3.5, 13, 13), -30 * 16, 240 * 16)
-        p.drawLine(QPointF(9, 10), QPointF(12.5, 6.5))
-    elif kind == "device":
-        p.drawRoundedRect(QRectF(4.5, 2, 9, 14), 4.5, 4.5)
-        p.drawLine(QPointF(9, 2.5), QPointF(9, 7))
-    p.end()
-    return pixmap
-
-
-def nav_icon(kind):
-    icon = QIcon()
-    icon.addPixmap(glyph(kind, DIM), QIcon.Mode.Normal, QIcon.State.Off)
-    icon.addPixmap(glyph(kind, ACCENT_HI), QIcon.Mode.Normal, QIcon.State.On)
-    return icon
-
-
-class Backdrop(QWidget):
-    """Window background: deep gradient with two soft colour haze spots for depth.
-
-    The radial hazes are purely decorative — they sit behind everything and give
-    the flat dark surface a sense of dimension without competing with the cards.
-    """
-
-    def paintEvent(self, _event):
-        p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        w, h = self.width(), self.height()
-        base = QLinearGradient(0, 0, 0, h)
-        base.setColorAt(0.0, QColor("#0a0d13"))
-        base.setColorAt(1.0, QColor("#06080b"))
-        p.fillRect(self.rect(), QBrush(base))
-        haze = QRadialGradient(w * 0.86, -30, w * 0.7)
-        haze.setColorAt(0.0, QColor(0, 212, 170, 40))
-        haze.setColorAt(1.0, QColor(0, 212, 170, 0))
-        p.fillRect(self.rect(), QBrush(haze))
-        cool = QRadialGradient(w * 0.25, h + 40, w * 0.6)
-        cool.setColorAt(0.0, QColor(56, 120, 255, 26))
-        cool.setColorAt(1.0, QColor(56, 120, 255, 0))
-        p.fillRect(self.rect(), QBrush(cool))
-
-
-class StatusDot(QWidget):
-    COLORS = {"ok": OK, "accent": ACCENT, "bad": BAD, "idle": MUTED}
-
-    def __init__(self, diameter=10):
-        super().__init__()
-        self._d = diameter
-        self._color = QColor(MUTED)
-        self._pulse = False
-        self._phase = 0.0
-        self.setFixedSize(diameter + 14, diameter + 14)
-        self._anim = QVariantAnimation(self)
-        self._anim.setStartValue(0.0)
-        self._anim.setEndValue(1.0)
-        self._anim.setDuration(1800)
-        self._anim.setLoopCount(-1)
-        self._anim.valueChanged.connect(self._tick)
-
-    def _tick(self, value):
-        self._phase = float(value)
-        self.update()
-
-    def set_state(self, state, pulse=True):
-        self._color = QColor(self.COLORS.get(state, MUTED))
-        self._pulse = bool(pulse) and state in ("ok", "accent")
-        if self._pulse:
-            self._anim.start()
-        else:
-            self._anim.stop()
-            self._phase = 0.0
-        self.update()
-
-    def paintEvent(self, _event):
-        p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        c = QPointF(self.width() / 2, self.height() / 2)
-        r = self._d / 2
-        if self._pulse:
-            ring = QColor(self._color)
-            ring.setAlpha(int(110 * (1 - self._phase)))
-            fill(p, ring)
-            p.drawEllipse(c, r + 6 * self._phase, r + 6 * self._phase)
-        halo = QColor(self._color)
-        halo.setAlpha(70)
-        fill(p, halo)
-        p.drawEllipse(c, r + 2, r + 2)
-        fill(p, self._color)
-        p.drawEllipse(c, r, r)
-
-
-class LevelBar(QWidget):
-    def __init__(self, height=8):
-        super().__init__()
-        self.setFixedHeight(height)
-        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-        self._shown = 0.0
-        self._ticks = []
-        self._lo, self._hi = QColor(ACCENT_LO), QColor(ACCENT_HI)
-        self._anim = QVariantAnimation(self)
-        self._anim.setDuration(380)
-        self._anim.setEasingCurve(QEasingCurve.Type.OutCubic)
-        self._anim.valueChanged.connect(self._step)
+    def __init__(self, widget, start=0.0, duration=150):
+        self.value = start
+        self.widget = widget
+        self.animation = QVariantAnimation(widget)
+        self.animation.setDuration(duration)
+        self.animation.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self.animation.valueChanged.connect(self._step)
 
     def _step(self, value):
-        self._shown = float(value)
-        self.update()
+        self.value = float(value)
+        self.widget.update()
 
-    def set_fraction(self, fraction):
-        self._anim.stop()
-        self._anim.setStartValue(self._shown)
-        self._anim.setEndValue(max(0.0, min(1.0, float(fraction))))
-        self._anim.start()
-
-    def set_tint(self, low, high):
-        self._lo, self._hi = QColor(low), QColor(high)
-        self.update()
-
-    def set_ticks(self, fractions):
-        self._ticks = [float(f) for f in fractions]
-        self.update()
-
-    def paintEvent(self, _event):
-        p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        w, h = float(self.width()), float(self.height())
-        fill(p, QColor(255, 255, 255, 24 if self.isEnabled() else 12))
-        p.drawRoundedRect(QRectF(0, 0, w, h), h / 2, h / 2)
-        if self._shown > 0.001:
-            grad = QLinearGradient(0, 0, w, 0)
-            grad.setColorAt(0.0, self._lo)
-            grad.setColorAt(1.0, self._hi)
-            fill(p, QBrush(grad))
-            p.drawRoundedRect(QRectF(0, 0, max(w * self._shown, h), h), h / 2, h / 2)
-        p.setPen(make_pen(QColor(255, 255, 255, 80), 1.0))
-        for fraction in self._ticks:
-            x = w * fraction
-            p.drawLine(QPointF(x, 1), QPointF(x, h - 1))
+    def to(self, target):
+        self.animation.stop()
+        if not self.widget.isVisible():
+            self._step(target)
+            return
+        start = float(self.value)
+        self.animation.setStartValue(start)
+        self.animation.setEndValue(float(target))
+        self.animation.start()
 
 
-class DpiGauge(QWidget):
-    SWEEP = 270
+class Button(QPushButton):
+    """Painted push button. Kinds: pill, primary, step, icon, nav."""
 
-    def __init__(self):
-        super().__init__()
-        self.setFixedSize(232, 210)
-        self._shown = 0.0
-        self._marks = []
-        self._anim = QVariantAnimation(self)
-        self._anim.setDuration(460)
-        self._anim.setEasingCurve(QEasingCurve.Type.OutCubic)
-        self._anim.valueChanged.connect(self._step)
-
-    def _step(self, value):
-        self._shown = float(value)
-        self.update()
-
-    def set_dpi(self, dpi):
-        # Animated needle: values slide rather than snap, smoother when cycling presets.
-        self._anim.stop()
-        self._anim.setStartValue(self._shown)
-        self._anim.setEndValue(float(dpi))
-        self._anim.start()
-
-    def set_marks(self, values):
-        self._marks = [int(v) for v in values]
-        self.update()
-
-    def paintEvent(self, _event):
-        p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        w, h = self.width(), self.height()
-        cx, cy = w / 2, h / 2 + 6
-        r = min(w, h) / 2 - 20
-        rect = QRectF(cx - r, cy - r, 2 * r, 2 * r)
-        frac = dpi_fraction(self._shown)
-
-        p.setPen(make_pen(QColor(255, 255, 255, 24), 12))
-        p.drawArc(rect, 225 * 16, -self.SWEEP * 16)
-
-        for value in self._marks:
-            angle = math.radians(225 - self.SWEEP * dpi_fraction(value))
-            p.setPen(make_pen(QColor(255, 255, 255, 90), 2))
-            p.drawLine(QPointF(cx + (r + 10) * math.cos(angle), cy - (r + 10) * math.sin(angle)),
-                       QPointF(cx + (r + 15) * math.cos(angle), cy - (r + 15) * math.sin(angle)))
-
-        if frac > 0.001:
-            span = int(-self.SWEEP * frac * 16)
-            p.setPen(make_pen(QColor(0, 212, 170, 48), 24))
-            p.drawArc(rect, 225 * 16, span)
-            grad = QLinearGradient(rect.left(), rect.bottom(), rect.right(), rect.top())
-            grad.setColorAt(0.0, QColor(ACCENT_LO))
-            grad.setColorAt(0.55, QColor(ACCENT_HI))
-            grad.setColorAt(1.0, QColor(CYAN))
-            p.setPen(make_pen(QBrush(grad), 12))
-            p.drawArc(rect, 225 * 16, span)
-            angle = math.radians(225 - self.SWEEP * frac)
-            knob = QPointF(cx + r * math.cos(angle), cy - r * math.sin(angle))
-            fill(p, QColor(255, 255, 255, 60))
-            p.drawEllipse(knob, 9, 9)
-            fill(p, QColor(TEXT))
-            p.drawEllipse(knob, 4.5, 4.5)
-
-        number = QFont(self.font())
-        number.setPixelSize(46)
-        number.setWeight(QFont.Weight.ExtraBold)
-        p.setFont(number)
-        p.setPen(QColor(TEXT) if self._shown >= 1 else QColor(MUTED))
-        p.drawText(QRectF(0, cy - 36, w, 54), Qt.AlignmentFlag.AlignCenter,
-                   str(int(round(self._shown))) if self._shown >= 1 else "—")
-        caption = QFont(self.font())
-        caption.setPixelSize(11)
-        caption.setWeight(QFont.Weight.Bold)
-        caption.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, 3)
-        p.setFont(caption)
-        p.setPen(QColor(MUTED))
-        p.drawText(QRectF(0, cy + 18, w, 16), Qt.AlignmentFlag.AlignCenter, "DPI")
-
-
-class GlowButton(QPushButton):
-    """Checkable button that casts a coloured glow while checked."""
-
-    def __init__(self, text="", color=ACCENT):
+    def __init__(self, text="", kind="step"):
         super().__init__(text)
-        self._glow = QColor(color)
-        self.setCheckable(True)
+        self.kind = kind
+        self.hover = Tween(self)
+        self.keyboard_focus = False
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.toggled.connect(self._sync_glow)
 
-    def _sync_glow(self, on):
-        if on:
-            glow(self, self._glow, blur=26, alpha=140)
-        else:
-            self.setGraphicsEffect(None)
+    def enterEvent(self, event):
+        self.hover.to(1.0)
+        super().enterEvent(event)
 
+    def leaveEvent(self, event):
+        self.hover.to(0.0)
+        super().leaveEvent(event)
 
-class Check(QCheckBox):
+    def focusInEvent(self, event):
+        self.keyboard_focus = event.reason() in KEYBOARD_FOCUS
+        super().focusInEvent(event)
+
+    def focusOutEvent(self, event):
+        self.keyboard_focus = False
+        super().focusOutEvent(event)
+
     def sizeHint(self):
-        return QSize(30 + self.fontMetrics().horizontalAdvance(self.text()), 26)
+        if self.kind == "icon":
+            return QSize(34, 34)
+        if self.kind == "step":
+            return QSize(40, 40)
+        metrics = QFontMetrics(sized_font(self, 13, QFont.Weight.Bold))
+        return QSize(metrics.horizontalAdvance(self.text().replace("&&", "&")) + 40, 46)
 
     def minimumSizeHint(self):
         return self.sizeHint()
 
-    def paintEvent(self, _event):
-        p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        box = QRectF(1, (self.height() - 18) / 2, 18, 18)
-        on, hover, live = self.isChecked(), self.underMouse(), self.isEnabled()
-        if on and live:
-            grad = QLinearGradient(box.topLeft(), box.bottomRight())
-            grad.setColorAt(0.0, QColor(ACCENT_HI))
-            grad.setColorAt(1.0, QColor(ACCENT_LO))
-            fill(p, QBrush(grad))
+    def paintEvent(self, event):
+        painter = antialiased(self)
+        enabled, checked, down = self.isEnabled(), self.isChecked(), self.isDown()
+        hover = self.hover.value if enabled else 0.0
+        if self.kind == "nav":
+            self._paint_nav(painter, checked, hover)
+            return
+        rect = QRectF(self.rect()).adjusted(4, 4, -4, -4)
+        if self.kind == "icon":
+            rect = QRectF(self.rect()).adjusted(2, 2, -2, -2)
+        radius = rect.height() / 2 if self.kind == "pill" else 10
+        filled = enabled and (checked or self.kind == "primary")
+
+        if filled:
+            bloom(painter, rect, radius, ACCENT, 0.8 + 0.5 * hover)
+            gradient = QLinearGradient(rect.topLeft(), rect.bottomLeft())
+            gradient.setColorAt(0, QColor(ACCENT_DEEP if down else ACCENT_BRIGHT))
+            gradient.setColorAt(1, QColor(ACCENT_DEEP if down else ACCENT).lighter(100 + int(8 * hover)))
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(gradient)
+            ink = QColor(ON_ACCENT)
         else:
-            fill(p, QColor(255, 255, 255, 34 if hover else 16))
-        p.setPen(make_pen(QColor(255, 255, 255, 60) if not on else QColor(ACCENT_HI), 1.0))
-        p.drawRoundedRect(box, 5, 5)
-        if self.hasFocus():
-            p.setBrush(Qt.BrushStyle.NoBrush)
-            p.setPen(make_pen(QColor(0, 212, 170, 150), 1.5))
-            p.drawRoundedRect(box.adjusted(-2, -2, 2, 2), 7, 7)
-        if on:
-            path = QPainterPath()
-            path.moveTo(box.left() + 4.5, box.top() + 9.5)
-            path.lineTo(box.left() + 7.7, box.top() + 12.6)
-            path.lineTo(box.left() + 13.5, box.top() + 5.8)
-            p.setBrush(Qt.BrushStyle.NoBrush)
-            p.setPen(make_pen(QColor("#03140f") if live else QColor(MUTED), 2.0))
-            p.drawPath(path)
-        p.setPen(QColor(TEXT) if hover and live else QColor(DIM if live else "#454b5a"))
-        p.drawText(QRectF(28, 0, self.width() - 28, self.height()),
-                   Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, self.text())
+            fill = tint("#ffffff", 4 if down else 9 + 12 * hover) if enabled else tint("#ffffff", 4)
+            edge = tint(ACCENT, 150 * hover) if hover > 0.5 else tint("#ffffff", 28 + 40 * hover)
+            if checked:
+                edge = tint(ACCENT, 90)
+            painter.setPen(QPen(edge if enabled or checked else tint("#ffffff", 16), 1))
+            painter.setBrush(fill)
+            ink = QColor(TEXT if hover > 0.5 else TEXT_SOFT) if enabled else QColor(TEXT_OFF)
+        painter.drawRoundedRect(rect, radius, radius)
+
+        if self.keyboard_focus:
+            painter.setPen(QPen(QColor(TEXT), 1.4))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawRoundedRect(rect.adjusted(-2.5, -2.5, 2.5, 2.5), radius + 2.5, radius + 2.5)
+
+        if down:
+            rect.translate(0, 1)
+        if self.kind == "icon":
+            self._paint_refresh(painter, rect.center(), ink)
+        elif self.kind == "step":
+            painter.setPen(QPen(ink, 2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            center = rect.center()
+            painter.drawLine(QPointF(center.x() - 5, center.y()), QPointF(center.x() + 5, center.y()))
+            if self.text() == "+":
+                painter.drawLine(QPointF(center.x(), center.y() - 5), QPointF(center.x(), center.y() + 5))
+        else:
+            painter.setPen(ink)
+            painter.setFont(sized_font(self, 14 if self.kind == "pill" else 13, QFont.Weight.Bold))
+            painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, self.text())
+
+    def _paint_refresh(self, painter, center, ink):
+        painter.save()
+        painter.translate(center)
+        painter.rotate(120 * self.hover.value)
+        painter.setPen(QPen(ink, 1.8, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawArc(QRectF(-7, -7, 14, 14), 50 * 16, 280 * 16)
+        head = QPainterPath(QPointF(7.4, -7.4))
+        head.lineTo(6.6, -1.6)
+        head.lineTo(1.4, -4.8)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(ink)
+        painter.drawPath(head)
+        painter.restore()
+
+    def _paint_nav(self, painter, checked, hover):
+        rect = QRectF(self.rect()).adjusted(1, 3, -1, -3)
+        painter.setPen(QPen(QColor(TEXT), 1.2) if self.keyboard_focus else Qt.PenStyle.NoPen)
+        if checked:
+            gradient = QLinearGradient(rect.topLeft(), rect.topRight())
+            gradient.setColorAt(0, tint(ACCENT, 52))
+            gradient.setColorAt(1, tint(ACCENT, 8))
+            painter.setBrush(gradient)
+        else:
+            painter.setBrush(tint("#ffffff", 14 * hover))
+        painter.drawRoundedRect(rect, 10, 10)
+        if checked:
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(ACCENT))
+            painter.drawRoundedRect(QRectF(rect.left(), rect.top() + 9, 3, rect.height() - 18), 1.5, 1.5)
+        painter.setPen(QColor(TEXT if checked or hover > 0.5 else TEXT_MUTED))
+        painter.setFont(sized_font(self, 13, QFont.Weight.Bold if checked else QFont.Weight.DemiBold))
+        painter.drawText(rect.adjusted(16, 0, -8, 0), Qt.AlignmentFlag.AlignVCenter, self.text().replace("&&", "&"))
+
+
+class Switch(QCheckBox):
+    """QCheckBox drawn as a sliding switch; checked state and signals are Qt's own."""
+
+    def __init__(self, text):
+        super().__init__(text)
+        self.knob = Tween(self)
+        self.keyboard_focus = False
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+
+    def focusInEvent(self, event):
+        self.keyboard_focus = event.reason() in KEYBOARD_FOCUS
+        super().focusInEvent(event)
+
+    def focusOutEvent(self, event):
+        self.keyboard_focus = False
+        super().focusOutEvent(event)
+
+    def checkStateSet(self):
+        super().checkStateSet()
+        self.knob.to(1.0 if self.isChecked() else 0.0)
+
+    def nextCheckState(self):
+        super().nextCheckState()
+        self.knob.to(1.0 if self.isChecked() else 0.0)
+
+    def hitButton(self, position):
+        return self.rect().contains(position)
+
+    def sizeHint(self):
+        metrics = QFontMetrics(sized_font(self, 13))
+        return QSize(58 + metrics.horizontalAdvance(self.text()), 30)
+
+    def minimumSizeHint(self):
+        return self.sizeHint()
+
+    def paintEvent(self, event):
+        painter = antialiased(self)
+        position = self.knob.value
+        track = QRectF(3, (self.height() - 22) / 2, 40, 22)
+        if self.isChecked():
+            bloom(painter, track, 11, ACCENT, 0.6)
+        off, on = QColor("#222b3b"), QColor(ACCENT)
+        mix = QColor(int(off.red() + (on.red() - off.red()) * position),
+                     int(off.green() + (on.green() - off.green()) * position),
+                     int(off.blue() + (on.blue() - off.blue()) * position))
+        painter.setPen(QPen(QColor(TEXT), 1.4) if self.keyboard_focus else Qt.PenStyle.NoPen)
+        painter.setBrush(mix)
+        painter.drawRoundedRect(track, 11, 11)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(ON_ACCENT if position > 0.5 else TEXT_SOFT))
+        painter.drawEllipse(QPointF(track.left() + 11 + 18 * position, track.center().y()), 8, 8)
+        painter.setPen(QColor(TEXT if self.isChecked() or self.underMouse() else TEXT_SOFT))
+        painter.setFont(sized_font(self, 13))
+        painter.drawText(QRectF(54, 0, self.width() - 54, self.height()), Qt.AlignmentFlag.AlignVCenter, self.text())
+
+
+class Combo(QComboBox):
+    def __init__(self):
+        super().__init__()
+        # the default menu delegate ignores ::item rules
+        self.setItemDelegate(QStyledItemDelegate(self))
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setAttribute(Qt.WidgetAttribute.WA_Hover)
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        painter = antialiased(self)
+        color = ACCENT if self.hasFocus() or self.underMouse() else TEXT_SOFT
+        painter.setPen(QPen(QColor(color), 1.8, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap,
+                            Qt.PenJoinStyle.RoundJoin))
+        x, y = self.width() - 19, self.height() / 2 - 2
+        painter.drawPolyline([QPointF(x - 4.5, y), QPointF(x, y + 4.5), QPointF(x + 4.5, y)])
+
+
+class DpiGauge(QWidget):
+    """Logarithmic dial: every doubling of DPI covers the same arc, so factory presets sit evenly."""
+
+    LOW, HIGH = 100, 25600
+
+    def __init__(self):
+        super().__init__()
+        self.value = 0
+        self.presets = []
+        self.sweep = Tween(self, duration=420)
+        self.setMinimumSize(300, 188)
+
+    @classmethod
+    def fraction(cls, dpi):
+        if dpi <= 0:
+            return 0.0
+        return max(0.0, min(1.0, math.log(dpi / cls.LOW) / math.log(cls.HIGH / cls.LOW)))
+
+    def set_value(self, dpi):
+        self.value = int(dpi)
+        self.sweep.to(self.fraction(self.value))
+        self.update()
+
+    def set_presets(self, values):
+        self.presets = list(values)
+        self.update()
+
+    def paintEvent(self, event):
+        painter = antialiased(self)
+        radius = 80.0
+        center = QPointF(self.width() / 2, 30 + radius)
+        arc = QRectF(center.x() - radius, center.y() - radius, radius * 2, radius * 2)
+
+        def point(fraction, distance):
+            angle = math.radians(225 - 270 * fraction)
+            return QPointF(center.x() + distance * math.cos(angle), center.y() - distance * math.sin(angle))
+
+        def stroke(color, width, share):
+            painter.setPen(QPen(color, width, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            painter.drawArc(arc, 225 * 16, int(-270 * 16 * share))
+
+        halo = QRadialGradient(center, radius)
+        halo.setColorAt(0, tint(ACCENT, 34))
+        halo.setColorAt(1, tint(ACCENT, 0))
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(halo)
+        painter.drawEllipse(center, radius, radius)
+
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        stroke(QColor("#202a3a"), 9, 1.0)
+        share = self.sweep.value
+        if share > 0:
+            stroke(tint(ACCENT, 28), 19, share)
+            stroke(tint(ACCENT, 60), 14, share)
+            gradient = QLinearGradient(arc.bottomLeft(), arc.topRight())
+            gradient.setColorAt(0, QColor(ACCENT_DEEP))
+            gradient.setColorAt(1, QColor("#5ff7e0"))
+            painter.setPen(QPen(gradient, 9, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            painter.drawArc(arc, 225 * 16, int(-270 * 16 * share))
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor("#ffffff"))
+            painter.drawEllipse(point(share, radius), 3.2, 3.2)
+
+        def label(fraction, text, color, distance=radius + 22):
+            spot = point(fraction, distance)
+            painter.setPen(QColor(color))
+            painter.drawText(QRectF(spot.x() - 24, spot.y() - 8, 48, 16), Qt.AlignmentFlag.AlignCenter, text)
+
+        painter.setFont(sized_font(self, 10, QFont.Weight.Bold))
+        for preset in self.presets:
+            fraction = self.fraction(preset)
+            active = preset == self.value
+            painter.setPen(QPen(QColor(ACCENT if active else "#46546b"), 2))
+            painter.drawLine(point(fraction, radius + 8), point(fraction, radius + 12))
+            label(fraction, f"{preset / 1000:g}k" if preset >= 1000 else str(preset),
+                  ACCENT_BRIGHT if active else TEXT_MUTED)
+        label(0.0, str(self.LOW), TEXT_OFF, radius + 20)
+        label(1.0, f"{self.HIGH / 1000:g}k", TEXT_OFF, radius + 20)
+
+        painter.setPen(QColor(TEXT if self.value else TEXT_OFF))
+        painter.setFont(sized_font(self, 46, QFont.Weight.ExtraBold, -1.0))
+        painter.drawText(QRectF(center.x() - radius, center.y() - 34, radius * 2, 54),
+                         Qt.AlignmentFlag.AlignCenter, str(self.value) if self.value else "—")
+        painter.setPen(QColor(TEXT_MUTED))
+        painter.setFont(sized_font(self, 11, QFont.Weight.Bold, 3.0))
+        painter.drawText(QRectF(center.x() - radius, center.y() + 22, radius * 2, 18),
+                         Qt.AlignmentFlag.AlignCenter, "DPI")
+
+
+class BatteryBar(QWidget):
+    def __init__(self):
+        super().__init__()
+        self.level = -1
+        self.charging = False
+        self.fill = Tween(self, duration=420)
+        self.setFixedHeight(8)
+
+    def set_state(self, level, charging):
+        self.level, self.charging = level, charging
+        self.fill.to(max(0, level) / 100)
+        self.update()
+
+    def paintEvent(self, event):
+        painter = antialiased(self)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor("#1d2635"))
+        painter.drawRoundedRect(QRectF(self.rect()), 4, 4)
+        if self.level < 0:
+            return
+        color = {"ok": ACCENT, "warn": WARN, "low": LINK_DOWN}[battery_tone(self.level, self.charging)]
+        painter.setOpacity(1.0 if self.isEnabled() else 0.3)
+        width = max(8.0, self.width() * self.fill.value)
+        gradient = QLinearGradient(0, 0, width, 0)
+        gradient.setColorAt(0, QColor(color).darker(140))
+        gradient.setColorAt(1, QColor(color).lighter(115))
+        painter.setBrush(gradient)
+        painter.drawRoundedRect(QRectF(0, 0, width, self.height()), 4, 4)
+
+
+class LinkIndicator(QWidget):
+    COLORS = {"unknown": TEXT_MUTED, "on": LINK_UP, "off": LINK_DOWN}
+
+    def __init__(self):
+        super().__init__()
+        self.state, self.text = "unknown", "Connecting…"
+        self.setFixedHeight(20)
+
+    def set_state(self, state, text):
+        self.state, self.text = state, text
+        self.update()
+
+    def paintEvent(self, event):
+        painter = antialiased(self)
+        color = self.COLORS[self.state]
+        center = QPointF(8, self.height() / 2)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(tint(color, 55))
+        painter.drawEllipse(center, 8, 8)
+        painter.setBrush(QColor(color))
+        painter.drawEllipse(center, 4, 4)
+        painter.setPen(QColor(TEXT_SOFT))
+        painter.setFont(sized_font(self, 12))
+        painter.drawText(QRect(24, 0, self.width() - 24, self.height()), Qt.AlignmentFlag.AlignVCenter, self.text)
+
+
+class MouseArt(QWidget):
+    def __init__(self):
+        super().__init__()
+        self.live = False
+        self.setFixedHeight(158)
+
+    def set_live(self, live):
+        self.live = live
+        self.update()
+
+    def paintEvent(self, event):
+        painter = antialiased(self)
+        cx, top = self.width() / 2, 10.0
+        glow = QRadialGradient(QPointF(cx, top + 70), 76)
+        glow.setColorAt(0, tint(ACCENT if self.live else TEXT_OFF, 70))
+        glow.setColorAt(1, tint(ACCENT, 0))
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(glow)
+        painter.drawEllipse(QPointF(cx, top + 70), 76, 76)
+
+        body = QPainterPath(QPointF(cx, top))
+        body.cubicTo(cx + 30, top, cx + 40, top + 18, cx + 38, top + 48)
+        body.cubicTo(cx + 36, top + 70, cx + 42, top + 88, cx + 40, top + 104)
+        body.cubicTo(cx + 37, top + 128, cx + 22, top + 140, cx, top + 140)
+        body.cubicTo(cx - 22, top + 140, cx - 37, top + 128, cx - 40, top + 104)
+        body.cubicTo(cx - 42, top + 88, cx - 36, top + 70, cx - 38, top + 48)
+        body.cubicTo(cx - 40, top + 18, cx - 30, top, cx, top)
+        shell = QLinearGradient(cx - 40, top, cx + 40, top + 140)
+        shell.setColorAt(0, QColor("#283246"))
+        shell.setColorAt(1, QColor("#0d121b"))
+        painter.setBrush(shell)
+        painter.setPen(QPen(tint(ACCENT, 170) if self.live else tint("#ffffff", 45), 1.4))
+        painter.drawPath(body)
+
+        painter.setPen(QPen(tint("#ffffff", 45), 1))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawLine(QPointF(cx, top + 2), QPointF(cx, top + 18))
+        painter.drawLine(QPointF(cx, top + 44), QPointF(cx, top + 58))
+        seam = QPainterPath(QPointF(cx - 38, top + 52))
+        seam.quadTo(cx, top + 66, cx + 38, top + 52)
+        painter.drawPath(seam)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(ACCENT if self.live else TEXT_OFF))
+        painter.drawRoundedRect(QRectF(cx - 3.5, top + 20, 7, 22), 3.5, 3.5)
+
+
+class Pages(QTabWidget):
+    """Page stack driven by the sidebar; stock size hints would still reserve the hidden tab bar."""
+
+    def sizeHint(self):
+        return self._largest(page.sizeHint() for page in map(self.widget, range(self.count())))
+
+    def minimumSizeHint(self):
+        return self._largest(page.minimumSizeHint() for page in map(self.widget, range(self.count())))
+
+    def _largest(self, sizes):
+        result = QSize(0, 0)
+        for size in sizes:
+            result = result.expandedTo(size)
+        return result
+
+
+class Backdrop(QWidget):
+    def paintEvent(self, event):
+        painter = antialiased(self)
+        base = QLinearGradient(0, 0, 0, self.height())
+        base.setColorAt(0, QColor("#0b1019"))
+        base.setColorAt(1, QColor("#06080c"))
+        painter.fillRect(self.rect(), base)
+        for x, y, radius, color, alpha in ((60, 90, 330, ACCENT, 34),
+                                           (self.width(), self.height(), 430, "#3b5bff", 30)):
+            glow = QRadialGradient(QPointF(x, y), radius)
+            glow.setColorAt(0, tint(color, alpha))
+            glow.setColorAt(1, tint(color, 0))
+            painter.fillRect(self.rect(), glow)
+
+
+class Sidebar(QWidget):
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.fillRect(self.rect(), tint("#ffffff", 7))
+        painter.fillRect(self.width() - 1, 0, 1, self.height(), tint("#ffffff", 18))
+
+
+class Page(QWidget):
+    def paintEvent(self, event):
+        painter = antialiased(self)
+        painter.setPen(Qt.PenStyle.NoPen)
+        for frame in self.findChildren(QFrame, "card", Qt.FindChildOption.FindDirectChildrenOnly):
+            base = QRectF(frame.geometry()).translated(0, 6)
+            for spread, alpha in ((10, 16), (6, 26), (2, 40)):
+                painter.setBrush(tint("#000000", alpha))
+                painter.drawRoundedRect(base.adjusted(-spread, -spread, spread, spread), 14 + spread, 14 + spread)
+
+
+class StatusLine(QLabel):
+    """Single elided line: a long or stacked error must never resize the fixed window."""
+
+    def sizeHint(self):
+        return QSize(240, 18)
+
+    def minimumSizeHint(self):
+        return QSize(0, 18)
+
+    def paintEvent(self, event):
+        painter = antialiased(self)
+        color = self.palette().color(QPalette.ColorRole.WindowText)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(color)
+        painter.drawEllipse(QPointF(4, self.height() / 2), 3, 3)
+        lines = [line for line in self.text().splitlines() if line]
+        shown = lines[-1] if lines else ""
+        if len(lines) > 1:
+            shown = f"{len(lines)} errors, latest: {shown}"
+        painter.setPen(color)
+        painter.setFont(self.font())
+        room = self.width() - 16
+        painter.drawText(QRect(16, 0, room, self.height()), Qt.AlignmentFlag.AlignVCenter,
+                         painter.fontMetrics().elidedText(shown, Qt.TextElideMode.ElideRight, room))
+
+
+def battery_tone(level, charging):
+    return "ok" if charging or level > 35 else "warn" if level > 15 else "low"
+
+
+def restyle(widget):
+    widget.style().unpolish(widget)
+    widget.style().polish(widget)
+    widget.update()
+
+
+def spaced(label, spacing):
+    font = label.font()
+    font.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, spacing)
+    label.setFont(font)
+    return label
+
+
+def section_label(text):
+    label = QLabel(text)
+    label.setObjectName("section")
+    return spaced(label, 1.4)
 
 
 def card(title):
@@ -474,27 +653,15 @@ def card(title):
     frame.setFrameShape(QFrame.Shape.StyledPanel)
     frame.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
     layout = QVBoxLayout(frame)
-    layout.setContentsMargins(24, 24, 24, 24)
-    layout.setSpacing(16)
-    label = QLabel(title.upper())
-    label.setObjectName("section")
-    spaced(label, 1.4)
-    layout.addWidget(label)
+    layout.setContentsMargins(24, 14, 24, 16)
+    layout.setSpacing(10)
+    heading = section_label(title.upper())
+    heading.setProperty("role", "title")
+    frame.header = QHBoxLayout()
+    frame.header.addWidget(heading)
+    frame.header.addStretch()
+    layout.addLayout(frame.header)
     return frame, layout
-
-
-def tile(caption, value_label):
-    frame = QFrame()
-    frame.setObjectName("tile")
-    layout = QVBoxLayout(frame)
-    layout.setContentsMargins(14, 12, 14, 12)
-    layout.setSpacing(4)
-    label = QLabel(caption.upper())
-    label.setObjectName("section")
-    spaced(label, 1.2)
-    layout.addWidget(label)
-    layout.addWidget(value_label)
-    return frame
 
 
 class MouseWindow(QMainWindow):
@@ -516,24 +683,31 @@ class MouseWindow(QMainWindow):
 
         root = Backdrop()
         self.setCentralWidget(root)
-        shell = QHBoxLayout(root)
-        shell.setContentsMargins(0, 0, 0, 0)
-        shell.setSpacing(0)
-        shell.addWidget(self._sidebar())
-
-        content = QWidget()
-        column = QVBoxLayout(content)
+        column = QVBoxLayout(root)
         column.setContentsMargins(0, 0, 0, 0)
         column.setSpacing(0)
-        self.tabs = QTabWidget()
+        body = QHBoxLayout()
+        body.setSpacing(0)
+        column.addLayout(body, 1)
+        body.addWidget(self._sidebar())
+
+        self.tabs = Pages()
+        self.tabs.setDocumentMode(True)
+        self.tabs.addTab(self._dpi_tab(), "DPI")
+        self.tabs.addTab(self._advanced_tab(), "Advanced")
         self.tabs.tabBar().hide()
-        self.tabs.addTab(self._dashboard_tab(), "Dashboard")
-        self.tabs.addTab(self._dpi_tab(), "DPI & Performance")
-        self.tabs.addTab(self._advanced_tab(), "Device")
-        self.tabs.currentChanged.connect(self._sync_nav)
-        column.addWidget(self.tabs, 1)
-        column.addWidget(self._status_strip())
-        shell.addWidget(content, 1)
+        self.tabs.currentChanged.connect(lambda index: self.nav.button(index).setChecked(True))
+        body.addWidget(self.tabs, 1)
+
+        status_bar = QFrame()
+        status_bar.setObjectName("statusbar")
+        status_bar.setFixedHeight(STATUS_HEIGHT)
+        status_row = QHBoxLayout(status_bar)
+        status_row.setContentsMargins(20, 0, 20, 0)
+        self.status = StatusLine("")
+        self.status.setObjectName("section")
+        status_row.addWidget(self.status)
+        column.addWidget(status_bar)
 
         self._set_status()
         self._refresh_dpi()
@@ -546,119 +720,65 @@ class MouseWindow(QMainWindow):
         battery_timer.timeout.connect(self._refresh_battery)
         battery_timer.start(10000)
 
-        self.setFixedSize(*WINDOW_SIZE)
-        self._settle_pages()
+        root.layout().activate()
+        hint = root.sizeHint()
+        self.setFixedSize(max(WINDOW_WIDTH, hint.width()), max(WINDOW_HEIGHT, hint.height()))
+        self._lay_out_pages()
 
-    def _settle_pages(self):
-        # Hidden tab pages keep default 640x480 geometry until first shown; lay them out now.
+    def _lay_out_pages(self):
+        # a tab page that was never shown keeps a 640x480 placeholder with its cards stacked at (0,0)
+        size = QSize(self.width() - SIDEBAR_WIDTH, self.height() - STATUS_HEIGHT)
         for index in range(self.tabs.count()):
             page = self.tabs.widget(index)
-            page.setGeometry(0, 0, WINDOW_SIZE[0] - SIDEBAR_W, WINDOW_SIZE[1] - STRIP_H)
+            page.resize(size)
             page.layout().activate()
 
     def _sidebar(self):
-        bar = QFrame()
-        bar.setObjectName("sidebar")
-        bar.setFixedWidth(SIDEBAR_W)
-        layout = QVBoxLayout(bar)
-        layout.setContentsMargins(20, 24, 20, 20)
-        layout.setSpacing(0)
-
-        logo = QFrame()
-        logo.setObjectName("logo")
-        logo.setFixedSize(56, 56)
-        logo_row = QVBoxLayout(logo)
-        logo_row.setContentsMargins(0, 0, 0, 0)
-        picture = QLabel()
-        picture.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        pixmap = QPixmap(str(Path(__file__).resolve().parent / "logitech.png"))
-        if pixmap.isNull():
-            picture.setText("G")
-            picture.setObjectName("value-accent")
-        else:
-            picture.setPixmap(pixmap.scaled(36, 36, Qt.AspectRatioMode.KeepAspectRatio,
-                                            Qt.TransformationMode.SmoothTransformation))
-        logo_row.addWidget(picture)
-        layout.addWidget(logo)
-        layout.addSpacing(14)
+        panel = Sidebar()
+        panel.setFixedWidth(SIDEBAR_WIDTH)
+        layout = QVBoxLayout(panel)
+        layout.setContentsMargins(22, 24, 22, 20)
+        layout.setSpacing(10)
 
         device_name = QLabel("LOGITECH G PRO X SUPERLIGHT 2 SE")
         device_name.setObjectName("device")
         device_name.setWordWrap(True)
-        spaced(device_name, 0.8)
-        layout.addWidget(device_name)
-        layout.addSpacing(10)
+        layout.addWidget(spaced(device_name, 0.6))
+        self.art = MouseArt()
+        layout.addWidget(self.art)
+        self.link = LinkIndicator()
+        layout.addWidget(self.link)
+        layout.addSpacing(6)
 
-        link = QHBoxLayout()
-        link.setSpacing(4)
-        self.conn_dot = StatusDot(9)
-        self.conn_dot.set_state("idle")
-        self.conn_label = QLabel("Connecting…")
-        self.conn_label.setObjectName("secondary")
-        link.addWidget(self.conn_dot)
-        link.addWidget(self.conn_label, 1)
-        layout.addLayout(link)
-        layout.addSpacing(26)
+        layout.addWidget(section_label("BATTERY"))
+        row = QHBoxLayout()
+        row.setSpacing(10)
+        self.header_battery = QLabel("—")
+        self.header_battery.setObjectName("value-accent")
+        self.header_battery.setProperty("role", "hero")
+        self.header_state = QLabel("")
+        self.header_state.setObjectName("secondary")
+        row.addWidget(self.header_battery)
+        self.header_state.setContentsMargins(0, 0, 0, 7)
+        row.addWidget(self.header_state, 0, Qt.AlignmentFlag.AlignBottom)
+        row.addStretch()
+        layout.addLayout(row)
+        self.battery_bar = BatteryBar()
+        layout.addWidget(self.battery_bar)
+        layout.addStretch()
 
         self.nav = QButtonGroup(self)
         self.nav.setExclusive(True)
-        for index, (kind, label) in enumerate((("dash", "Dashboard"), ("dpi", "DPI && Performance"),
-                                               ("device", "Device"))):
-            button = QPushButton(label)
-            button.setObjectName("nav")
+        for index, text in enumerate(("DPI && Performance", "Device && Profiles")):
+            button = Button(text, "nav")
             button.setCheckable(True)
-            button.setIcon(nav_icon(kind))
-            button.setIconSize(QSize(18, 18))
-            button.setCursor(Qt.CursorShape.PointingHandCursor)
-            button.clicked.connect(lambda _=False, i=index: self.tabs.setCurrentIndex(i))
+            button.clicked.connect(lambda _=False, page=index: self.tabs.setCurrentIndex(page))
             self.nav.addButton(button, index)
             layout.addWidget(button)
-            layout.addSpacing(4)
         self.nav.button(0).setChecked(True)
-        layout.addStretch()
-
-        chip = QFrame()
-        chip.setObjectName("tile")
-        chip_layout = QVBoxLayout(chip)
-        chip_layout.setContentsMargins(14, 12, 14, 12)
-        chip_layout.setSpacing(6)
-        caption = QLabel("BATTERY")
-        caption.setObjectName("section")
-        spaced(caption, 1.2)
-        self.header_battery = QLabel("—")
-        self.header_battery.setObjectName("value-accent")
-        self.header_state = QLabel("")
-        self.header_state.setObjectName("secondary")
-        self.battery_bar = LevelBar(8)
-        chip_layout.addWidget(caption)
-        chip_layout.addWidget(self.header_battery)
-        chip_layout.addWidget(self.battery_bar)
-        chip_layout.addWidget(self.header_state)
-        layout.addWidget(chip)
-        return bar
-
-    def _sync_nav(self, index):
-        button = self.nav.button(index)
-        if button:
-            button.setChecked(True)
-
-    def _status_strip(self):
-        strip = QFrame()
-        strip.setObjectName("statusbar")
-        strip.setMinimumHeight(STRIP_H)
-        row = QHBoxLayout(strip)
-        row.setContentsMargins(20, 6, 20, 6)
-        row.setSpacing(6)
-        self.status_dot = StatusDot(7)
-        self.status = QLabel("")
-        self.status.setObjectName("section")
-        self.status.setWordWrap(True)
-        row.addWidget(self.status_dot)
-        row.addWidget(self.status, 1)
-        return strip
+        return panel
 
     def _call(self, method, on_done, *args):
-        # Async D-Bus call so the UI never blocks while waiting on the daemon.
         watcher = QDBusPendingCallWatcher(self.iface.asyncCall(method, *args), self)
         watcher.finished.connect(lambda w, cb=on_done: self._call_done(w, cb))
 
@@ -667,6 +787,11 @@ class MouseWindow(QMainWindow):
         watcher.deleteLater()
         if message.type() == QDBusMessage.MessageType.ErrorMessage:
             self._error(message.errorMessage())
+            if on_done == self._battery_reply:
+                self.link.set_state("off", "No reply from daemon")
+                self.art.set_live(False)
+                self._set_battery_fresh(False)
+            self._highlight_preset()
             return
         self._error_text = ""
         self._set_status()
@@ -679,86 +804,44 @@ class MouseWindow(QMainWindow):
 
     def _set_status(self, message=""):
         self.status.setText(message or "HID++ 2.0 · D-BUS")
+        self.status.setToolTip(message)
         self.status.setObjectName("status" if message else "section")
-        repolish(self.status)
-        self.status_dot.set_state("bad" if message else "accent", pulse=False)
+        self.status.setProperty("tone", "error" if message else "idle")
+        restyle(self.status)
 
     def _error(self, message):
         self._error_text = f"{self._error_text}\n{message}".strip()
         self._set_status(self._error_text)
 
-    def _dashboard_tab(self):
-        page = QWidget()
+    def _page(self):
+        page = Page()
         layout = QVBoxLayout(page)
-        layout.setContentsMargins(24, 24, 24, 0)
+        layout.setContentsMargins(24, 24, 24, 24)
         layout.setSpacing(28)
-
-        hero, card_layout = card("Current DPI")
-        body = QHBoxLayout()
-        body.setSpacing(28)
-        self.gauge = DpiGauge()
-        body.addWidget(self.gauge)
-
-        side = QVBoxLayout()
-        side.setSpacing(10)
-        top = QHBoxLayout()
-        hint = QLabel("SENSOR RESOLUTION")
-        hint.setObjectName("section")
-        spaced(hint, 1.2)
-        refresh = QPushButton("⟳")
-        refresh.setObjectName("icon")
-        refresh.setToolTip("Refresh")
-        refresh.setCursor(Qt.CursorShape.PointingHandCursor)
-        refresh.clicked.connect(self._refresh_dpi)
-        top.addWidget(hint)
-        top.addStretch()
-        top.addWidget(refresh)
-        self.dpi_value = QLabel("—")
-        self.dpi_value.setObjectName("value-accent")
-        self.dpi_bar = LevelBar(10)
-        scale = QHBoxLayout()
-        low, high = QLabel("100"), QLabel("25600")
-        for label in (low, high):
-            label.setObjectName("section")
-        scale.addWidget(low)
-        scale.addStretch()
-        scale.addWidget(high)
-        side.addStretch()
-        side.addLayout(top)
-        side.addWidget(self.dpi_value)
-        side.addSpacing(6)
-        side.addWidget(self.dpi_bar)
-        side.addLayout(scale)
-        side.addStretch()
-        body.addLayout(side, 1)
-        card_layout.addLayout(body)
-        layout.addWidget(hero)
-
-        overview, card_layout = card("Overview")
-        row = QHBoxLayout()
-        row.setSpacing(16)
-        self.mode_tile = QLabel("—")
-        self.profile_tile = QLabel("—")
-        self.lod_tile = QLabel("—")
-        for caption, label in (("Control mode", self.mode_tile), ("Active profile", self.profile_tile),
-                               ("Lift-off distance", self.lod_tile)):
-            label.setObjectName("readout")
-            row.addWidget(tile(caption, label), 1)
-        card_layout.addLayout(row)
-        layout.addWidget(overview)
-
-        layout.addStretch()
-        return page
+        return page, layout
 
     def _dpi_tab(self):
-        page = QWidget()
-        layout = QVBoxLayout(page)
-        layout.setContentsMargins(24, 24, 24, 0)
-        layout.setSpacing(28)
+        page, layout = self._page()
+
+        dpi_card, card_layout = card("Current DPI")
+        card_layout.setSpacing(0)
+        refresh = Button("⟳", "icon")
+        refresh.setToolTip("Refresh")
+        refresh.clicked.connect(self._refresh_dpi)
+        dpi_card.header.addWidget(refresh)
+        self.gauge = DpiGauge()
+        card_layout.addWidget(self.gauge)
+        self.dpi_value = QLabel("—")
+        self.dpi_value.setObjectName("value-accent")
+        self.dpi_value.setProperty("role", "detail")
+        self.dpi_value.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        card_layout.addWidget(self.dpi_value)
+        layout.addWidget(dpi_card)
 
         presets_card, card_layout = card("Presets")
         self.preset_row = QHBoxLayout()
-        self.preset_row.setSpacing(12)
+        self.preset_row.setSpacing(4)
+        self.preset_row.addStrut(46)
         card_layout.addLayout(self.preset_row)
         self.presets = QButtonGroup(self)
         self.presets.setExclusive(True)
@@ -766,38 +849,42 @@ class MouseWindow(QMainWindow):
 
         custom_card, card_layout = card("Custom")
         row = QHBoxLayout()
-        row.setSpacing(16)
+        row.setSpacing(6)
         self.custom_dpi = QSpinBox()
+        self.custom_dpi.setObjectName("dpi")
         self.custom_dpi.setRange(100, 25600)
         self.custom_dpi.setSingleStep(50)
         self.custom_dpi.setValue(1600)
         self.custom_dpi.setSuffix(" DPI")
-        self.custom_dpi.setToolTip("Any value from 100 to 25600 in steps of 50")
+        self.custom_dpi.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.custom_dpi.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
-        self.custom_dpi.setMinimumHeight(44)
-        self.lod_combo = QComboBox()
+        self.custom_dpi.setFixedHeight(42)
+        self.custom_dpi.setToolTip("100 to 25600. Press Apply to send it to the mouse.")
+        minus, plus = Button("−", "step"), Button("+", "step")
+        for button, steps in ((minus, -1), (plus, 1)):
+            button.setAutoRepeat(True)
+            button.setToolTip(f"{'Raise' if steps > 0 else 'Lower'} by 50")
+            button.clicked.connect(lambda _=False, count=steps: self.custom_dpi.stepBy(count))
+        self.lod_combo = Combo()
         for lod in (1, 2, 3):
             self.lod_combo.addItem(f"LOD {lod}", lod)
-        self.lod_combo.setToolTip("Lift-off distance")
-        self.lod_combo.setMinimumHeight(44)
-        apply_button = QPushButton("Apply")
+        self.lod_combo.setFixedSize(108, 42)
+        self.lod_combo.setToolTip("Lift-off distance, sent with the next DPI change")
+        apply_button = Button("Apply", "primary")
         apply_button.setObjectName("accent")
-        apply_button.setMinimumHeight(44)
-        apply_button.setMinimumWidth(96)
-        apply_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        glow(apply_button, ACCENT, blur=26, alpha=90, dy=3)
+        apply_button.setMinimumWidth(104)
+        apply_button.setFixedHeight(50)
         apply_button.clicked.connect(self._apply_custom)
+        row.addWidget(minus)
         row.addWidget(self.custom_dpi, 1)
+        row.addWidget(plus)
+        row.addSpacing(8)
         row.addWidget(self.lod_combo)
         row.addWidget(apply_button)
         card_layout.addLayout(row)
-        self.persist_check = Check("Persist DPI in host mode")
-        self.persist_check.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.persist_check.setToolTip("Keep host mode so the value survives until the mouse is unplugged")
-        # Persist only matters in host mode; sync state when the mode changes.
-        self.persist_check.setChecked(True)
-        self._sync_persist_checkbox("host")
-        card_layout.addWidget(self.persist_check)
+        self.persist_check = Switch("Persist DPI in host mode")
+        self.persist_check.setToolTip("Writes with SetDPIPersistent and keeps the mouse in host mode")
+        card_layout.addWidget(self.persist_check, 0, Qt.AlignmentFlag.AlignLeft)
         layout.addWidget(custom_card)
 
         layout.addStretch()
@@ -810,10 +897,8 @@ class MouseWindow(QMainWindow):
         data = self._vars(arguments)
         self._dpi_x = data.get("dpi_x", 0)
         self._lod = data.get("lod") or 2
+        self.gauge.set_value(self._dpi_x)
         self.dpi_value.setText(f"X {data.get('dpi_x', 0)} · Y {data.get('dpi_y', 0)} · LOD {data.get('lod', 0)}")
-        self.gauge.set_dpi(int(self._dpi_x or 0))
-        self.dpi_bar.set_fraction(dpi_fraction(int(self._dpi_x or 0)))
-        self.lod_tile.setText(f"LOD {data.get('lod', 0)}")
         self.lod_combo.blockSignals(True)
         self.lod_combo.setCurrentIndex(max(0, self.lod_combo.findData(self._lod)))
         self.lod_combo.blockSignals(False)
@@ -829,32 +914,34 @@ class MouseWindow(QMainWindow):
         while self.preset_row.count():
             item = self.preset_row.takeAt(0)
             if item.widget():
+                self.presets.removeButton(item.widget())
                 item.widget().deleteLater()
         for value in values:
-            button = GlowButton(str(value))
-            button.setObjectName("pill")
+            button = Button(str(value), "pill")
+            button.setCheckable(True)
             button.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
             button.setToolTip(f"Set {value} DPI")
             button.clicked.connect(lambda _=False, dpi=value: self._write_dpi(dpi))
             self.presets.addButton(button, value)
             self.preset_row.addWidget(button)
-        self.gauge.set_marks(values)
-        self.dpi_bar.set_ticks([dpi_fraction(v) for v in values])
+        self.gauge.set_presets(values)
         self._highlight_preset()
 
     def _highlight_preset(self):
+        # an exclusive group refuses to uncheck, which left a stale preset lit after a custom DPI
+        self.presets.setExclusive(False)
         for button in self.presets.buttons():
             button.setChecked(self.presets.id(button) == self._dpi_x)
+        self.presets.setExclusive(True)
 
     def _write_dpi(self, dpi):
-        # Persist checkbox keeps host mode so the value survives unplug; otherwise
-        # writes are volatile and revert when the mouse switches back to onboard.
         method = "SetDPIPersistent" if self.persist_check.isChecked() else "SetDPI"
         lod = int(self.lod_combo.currentData() or self._lod)
 
         def done(arguments):
             if not arguments or not arguments[0]:
                 self._error(f"Device rejected {method}({dpi}, {lod})")
+                self._highlight_preset()
                 return
             self._refresh_dpi()
         self._call(method, done, int(dpi), lod)
@@ -862,64 +949,62 @@ class MouseWindow(QMainWindow):
     def _apply_custom(self):
         self._write_dpi(self.custom_dpi.value())
 
-    def _combo(self, tip):
-        combo = QComboBox()
-        # Width comes from the grid column, never the longest item, so the card cannot overflow.
-        combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
-        combo.setMinimumContentsLength(10)
-        combo.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
-        combo.setMinimumHeight(44)
-        combo.setToolTip(tip)
-        return combo
-
     def _advanced_tab(self):
-        page = QWidget()
-        layout = QVBoxLayout(page)
-        layout.setContentsMargins(24, 24, 24, 0)
-        layout.setSpacing(28)
+        page, layout = self._page()
 
         mode_card, card_layout = card("Mode and Profile")
+        card_layout.setSpacing(16)
         grid = QGridLayout()
-        grid.setHorizontalSpacing(24)
-        grid.setVerticalSpacing(10)
+        grid.setHorizontalSpacing(16)
+        grid.setVerticalSpacing(8)
         grid.setContentsMargins(0, 0, 0, 0)
 
-        mode_label = QLabel("CONTROL MODE")
-        mode_label.setObjectName("section")
-        spaced(mode_label, 1.2)
-        profile_label = QLabel("ACTIVE PROFILE")
-        profile_label.setObjectName("section")
-        spaced(profile_label, 1.2)
-        self.mode_combo = self._combo("Onboard keeps settings on the mouse; Host lets this app drive it")
+        self.mode_combo = Combo()
         self.mode_combo.addItem("Onboard (stored on mouse)", "onboard")
         self.mode_combo.addItem("Host (controlled by PC)", "host")
-        # Default to host mode so DPI writes are accepted; onboard mode returns
-        # Busy for any DPI write and blocks control from this app.
-        self.mode_combo.setCurrentIndex(self.mode_combo.findData("host"))
         self.mode_combo.currentIndexChanged.connect(self._mode_selected)
-        self.profile_combo = self._combo("Onboard profile slot")
+        self.profile_combo = Combo()
         for index in range(1, 6):
             self.profile_combo.addItem(f"Profile {index}", index - 1)
         self.profile_combo.currentIndexChanged.connect(self._profile_selected)
+        for combo in (self.mode_combo, self.profile_combo):
+            combo.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+            combo.setFixedHeight(42)
+        self.mode_combo.setToolTip("Applies as soon as you pick it")
+        self.profile_combo.setToolTip("Applies as soon as you pick it")
 
-        grid.addWidget(mode_label, 0, 0)
-        grid.addWidget(profile_label, 0, 1)
+        grid.addWidget(section_label("CONTROL MODE"), 0, 0)
+        grid.addWidget(section_label("ACTIVE PROFILE"), 0, 1)
         grid.addWidget(self.mode_combo, 1, 0)
         grid.addWidget(self.profile_combo, 1, 1)
-        grid.setColumnStretch(0, 1)
-        grid.setColumnStretch(1, 1)
+        grid.setColumnStretch(0, 3)
+        grid.setColumnStretch(1, 2)
         card_layout.addLayout(grid)
+        note = QLabel("Direct DPI changes apply while the mouse is in host mode.")
+        note.setObjectName("secondary")
+        note.setWordWrap(True)
+        card_layout.addWidget(note)
         layout.addWidget(mode_card)
 
         device_card, card_layout = card("Device")
-        row = QHBoxLayout()
-        row.setSpacing(16)
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(24)
+        grid.setVerticalSpacing(12)
+        grid.setContentsMargins(0, 6, 0, 2)
         self.model_value = QLabel("—")
         self.firmware_value = QLabel("—")
-        for caption, label in (("Model", self.model_value), ("Firmware", self.firmware_value)):
-            label.setObjectName("readout")
-            row.addWidget(tile(caption, label), 1)
-        card_layout.addLayout(row)
+        for index, (key, value) in enumerate((("Model", self.model_value), ("Firmware", self.firmware_value))):
+            value.setObjectName("info")
+            value.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+            if index:
+                divider = QFrame()
+                divider.setObjectName("divider")
+                divider.setFixedHeight(1)
+                grid.addWidget(divider, index * 2 - 1, 0, 1, 2)
+            grid.addWidget(section_label(key.upper()), index * 2, 0)
+            grid.addWidget(value, index * 2, 1, Qt.AlignmentFlag.AlignRight)
+        grid.setColumnStretch(1, 1)
+        card_layout.addLayout(grid)
         layout.addWidget(device_card)
 
         layout.addStretch()
@@ -929,24 +1014,15 @@ class MouseWindow(QMainWindow):
         self._call("GetMode", self._mode_reply)
 
     def _mode_reply(self, arguments):
-        mode = arguments[0] if arguments else "unknown"
-        index = self.mode_combo.findData(mode)
-        self.mode_tile.setText({"onboard": "Onboard", "host": "Host"}.get(mode, "Unknown"))
+        index = self.mode_combo.findData(arguments[0] if arguments else "unknown")
         self.mode_combo.blockSignals(True)
         self.mode_combo.setCurrentIndex(index)
         self.mode_combo.blockSignals(False)
-        # Host mode is required for DPI writes — onboard rejects them with Busy.
-        # If the mouse is not already in host mode, switch it automatically so
-        # the DPI tab works out of the box.
-        if mode != "host":
-            self._call("SetMode", lambda _: self._refresh_mode(), "host")
-        self._sync_persist_checkbox(mode)
 
     def _mode_selected(self, index):
         if index < 0:
             return
         mode = self.mode_combo.itemData(index)
-        self._sync_persist_checkbox(mode)
 
         def done(arguments):
             if not arguments or not arguments[0]:
@@ -955,21 +1031,12 @@ class MouseWindow(QMainWindow):
             self._refresh_mode()
         self._call("SetMode", done, mode)
 
-    def _sync_persist_checkbox(self, mode):
-        # Persist only makes sense in host mode. In onboard mode the mouse
-        # rejects DPI writes outright, so the checkbox is disabled and cleared.
-        is_host = mode == "host"
-        self.persist_check.setEnabled(is_host)
-        if not is_host:
-            self.persist_check.setChecked(False)
-
     def _refresh_profiles(self):
         self._call("GetProfiles", self._profiles_reply)
 
     def _profiles_reply(self, arguments):
         data = self._vars(arguments)
         index = self.profile_combo.findData(int(data.get("active") or 0))
-        self.profile_tile.setText(f"Profile {int(data.get('active') or 0) + 1}")
         self.profile_combo.blockSignals(True)
         self.profile_combo.setCurrentIndex(max(0, index))
         self.profile_combo.blockSignals(False)
@@ -997,9 +1064,12 @@ class MouseWindow(QMainWindow):
     def _refresh_battery(self):
         self._call("GetBattery", self._battery_reply)
 
+    def _set_battery_fresh(self, fresh):
+        # last-known charge stays readable but must not look live
+        for readout in (self.header_battery, self.header_state, self.battery_bar):
+            readout.setEnabled(fresh)
+
     def _battery_reply(self, arguments):
-        # Bar tint shifts with level (red <20, amber <40, teal otherwise) so low
-        # charge is readable at a glance without reading the percent.
         data = self._vars(arguments)
         level = data.get("level", -1)
         connected = bool(data.get("connected")) and 0 <= level <= 100
@@ -1007,30 +1077,25 @@ class MouseWindow(QMainWindow):
             charging = bool(data.get("charging"))
             self.header_battery.setText(f"{level}%")
             self.header_battery.setObjectName("value-accent")
+            self.header_battery.setProperty("level", battery_tone(level, charging))
             self.header_state.setText("⚡ Charging" if charging else "Discharging")
-            if charging:
-                self.battery_bar.set_tint(ACCENT, CYAN)
-            elif level < 20:
-                self.battery_bar.set_tint("#b91c1c", BAD)
-            elif level < 40:
-                self.battery_bar.set_tint("#b45309", AMBER)
-            else:
-                self.battery_bar.set_tint(ACCENT_LO, ACCENT_HI)
-            self.battery_bar.set_fraction(level / 100)
-            self.conn_dot.set_state("ok")
-            self.conn_label.setText("Connected")
+            self.battery_bar.set_state(level, charging)
+            self.link.set_state("on", "Connected")
         else:
             self.header_battery.setText("—")
             self.header_battery.setObjectName("secondary")
             self.header_state.setText("Disconnected")
-            self.battery_bar.set_fraction(0)
-            self.conn_dot.set_state("bad")
-            self.conn_label.setText("Disconnected")
-        repolish(self.header_battery)
+            self.battery_bar.set_state(-1, False)
+            self.link.set_state("off", "Disconnected")
+        self.art.set_live(connected)
+        self._set_battery_fresh(True)
+        restyle(self.header_battery)
 
 
 def main():
     app = QApplication(sys.argv)
+    # Cinnamon's platform theme otherwise leaks native metrics into the custom styling
+    app.setStyle("Fusion")
     app.setStyleSheet(STYLESHEET)
     window = MouseWindow()
     window.show()
