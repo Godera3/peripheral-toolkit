@@ -1092,6 +1092,9 @@ class HeadsetWindow(QMainWindow):
     def _pick_color(self):
         color = QColorDialog.getColor(parent=self)
         if color.isValid():
+            hex_str = color.name()
+            self._settings["color_hex"] = hex_str
+            settings.save(color_hex=hex_str)
             self.run(lambda: core.set_color(color.red(), color.green(), color.blue()),
                      lambda _: self._show_color(color))
 
