@@ -788,6 +788,13 @@ class MouseWindow(QMainWindow):
         if message.type() == QDBusMessage.MessageType.ErrorMessage:
             self._error(message.errorMessage())
             if on_done == self._battery_reply:
+                # Daemon gone — update battery UI to disconnected state
+                self.header_battery.setText("—")
+                self.header_battery.setObjectName("secondary")
+                self.header_battery.setProperty("level", "")
+                restyle(self.header_battery)
+                self.header_state.setText("Disconnected")
+                self.battery_bar.set_state(-1, False)
                 self.link.set_state("off", "No reply from daemon")
                 self.art.set_live(False)
                 self._set_battery_fresh(False)
