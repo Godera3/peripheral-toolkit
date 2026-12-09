@@ -21,7 +21,6 @@ DBUS_NAME = "com.logitech.HIDppDaemon"
 DBUS_PATH = "/com/logitech/HIDppDaemon"
 DBUS_INTERFACE = "com.logitech.HIDppDaemon"
 
-HIDRAW_PATH = "/dev/hidraw3"
 DEVICE_INDEX = 1
 SW_ID = 1
 
@@ -465,9 +464,10 @@ def find_hidraw() -> str:
         uevent = path / "device" / "uevent"
         if uevent.exists():
             content = uevent.read_text().lower()
-            if "046d:c547" in content or "046d:c548" in content:
+            # HID_ID format: 0003:0000046D:000040A9 -> contains 046d and 40a9
+            if "046d" in content and ("40a9" in content or "c547" in content or "c548" in content):
                 return f"/dev/{path.name}"
-    return "/dev/hidraw3"
+    return "/dev/hidraw4"
 
 def main():
     dbus.mainloop.glib.DBusGMainLoop(set_as_default=True)
