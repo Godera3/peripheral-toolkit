@@ -11,5 +11,8 @@ RestartSec=2
 StandardOutput=journal
 StandardError=journal
 
+# Allow access to all Logitech hidraw devices
+DeviceAllow=/dev/hidraw* rw
+
 [Install]
 WantedBy=default.target
