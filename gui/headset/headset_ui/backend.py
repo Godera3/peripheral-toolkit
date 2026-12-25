@@ -480,10 +480,22 @@ def _accepts(fn, n_required: int) -> bool:
     return not kwreq and len(req) <= n_required and (len(pos) >= n_required or var)
 
 
+def _has_var_kw(fn) -> bool:
+    try:
+        params = inspect.signature(fn).parameters.values()
+    except (TypeError, ValueError):
+        return False
+    return any(p.kind is p.VAR_KEYWORD for p in params)
+
+
 class SettingsAdapter:
-    """Reads and updates the five documented keys. Uses settings.py's own load/save
-    when it exposes a recognisable pair; otherwise edits the JSON file in place
-    (atomic replace, every other key preserved). Worker thread only."""
+    """Reads and updates the five documented keys. settings.py is the canonical
+    module — its load()/save() own the defaults, clamping and the sidetone_mode
+    vocabulary — so the adapter detects whichever save() calling style settings.py
+    actually uses (save(dict) or save(**changes)) and speaks it, instead of always
+    dropping to raw-JSON editing. Only when no recognisable pair is found does it
+    edit the JSON file in place (atomic replace, every other key preserved).
+    Worker thread only."""
 
     def __init__(self, mod=None, path: str = None, memory: bool = False):
         self.path = path or os.path.expanduser(
@@ -491,6 +503,7 @@ class SettingsAdapter:
         self.mode, self.note = "json", ""
         self._mem = {} if memory else None
         self._load_fn = self._save_fn = None
+        self._save_kw = False
         if memory:
             self.mode, self.note = "memory", "demo: nothing is written to disk"
         elif mod is not None:
@@ -502,12 +515,29 @@ class SettingsAdapter:
     def _detect(self, mod):
         load = next((getattr(mod, n) for n in _LOAD_NAMES
                      if callable(getattr(mod, n, None)) and _accepts(getattr(mod, n), 0)), None)
-        save = next((getattr(mod, n) for n in _SAVE_NAMES
-                     if callable(getattr(mod, n, None)) and _accepts(getattr(mod, n), 1)), None)
+        save, style = None, None
+        for n in _SAVE_NAMES:
+            fn = getattr(mod, n, None)
+            if not callable(fn):
+                continue
+            info = _sig_info(fn)
+            if info is None:
+                continue
+            pos, req, kwreq, _var, _s = info
+            if kwreq:
+                continue
+            if len(pos) >= 1 and len(req) <= 1:
+                save, style = fn, "pos"            # save(dict)
+                break
+            if not pos and not req and _has_var_kw(fn):
+                save, style = fn, "kw"             # save(**changes) — settings.py
+                break
         if load and save:
             self._load_fn, self._save_fn = load, save
+            self._save_kw = style == "kw"
             self.mode = "module"
-            self.note = f"settings.{load.__name__}() and settings.{save.__name__}(dict)"
+            self.note = (f"settings.{load.__name__}() and settings.{save.__name__}("
+                        f"{'**' if self._save_kw else ''}dict)")
 
     # ── read ──
     def read(self) -> dict:
@@ -542,16 +572,25 @@ class SettingsAdapter:
         if not kv:
             return None
         cur = self.read()
+        changes = {}
         for k, v in kv.items():
             fitted = self._fit(k, cur.get(k), v)
             if fitted is not _SKIP:
+                changes[k] = fitted
                 cur[k] = fitted
         try:
             if self.mode == "memory":
                 self._mem = cur
             elif self.mode == "module":
                 try:
-                    self._save_fn(cur)
+                    if self._save_kw:
+                        # settings.py merges **changes into the stored file and
+                        # applies its own validation/clamping on the way in; only
+                        # the touched keys are sent, so untouched keys keep their
+                        # "absent until chosen" semantics.
+                        self._save_fn(**changes)
+                    else:
+                        self._save_fn(cur)
                 except Exception as e:
                     self._fall_back(f"save failed ({type(e).__name__}: {e})")
                     self._write_json(cur)
@@ -597,13 +636,23 @@ class SettingsAdapter:
             return new
         if key == "sidetone_volume":
             return int(new)
-        if key == "sidetone_mode":                    # only a vocabulary we recognise
-            if isinstance(old, bool):
-                return bool(new)
-            if isinstance(old, str) and old.strip().lower() in ("on", "off"):
+        if key == "sidetone_mode":
+            # settings.py is canonical: the stored value is a string from its
+            # SIDETONE_MODES ("auto" | "on" | "off"), never a bool. The toggle
+            # hands us a bool, so fold it into the vocabulary — skipping when the
+            # stored value was "auto" (the old behaviour) meant the choice never
+            # survived a restart. "auto" itself passes through and persists.
+            if isinstance(new, bool):
                 word = "on" if new else "off"
-                return word.upper() if old.isupper() else word.capitalize() if old[:1].isupper() else word
-            return _SKIP
+            elif isinstance(new, str):
+                word = new.strip().lower()
+            else:
+                return _SKIP
+            if word not in ("auto", "on", "off"):      # settings.SIDETONE_MODES
+                return _SKIP
+            if isinstance(old, str) and old.isupper() and word in ("on", "off"):
+                return word.upper()
+            return word
         return _SKIP
 
 
@@ -939,7 +988,9 @@ class HeadsetBackend(QObject):
 
     # ── reading ──
     def _read(self, name):
-        """-> (state, value): 'ok' | 'unsupported' | 'error'. Never raises."""
+        """-> (state, value): 'ok' | 'unsupported' | 'error'. Never raises.
+        core returns None for failed reads; the normalisers pass None through and
+        the pages render it as "—" (no data), never as a fake state."""
         a = self.adapter
         if a is None or not a.usable(name):
             return "unsupported", None
@@ -1133,7 +1184,13 @@ class HeadsetBackend(QObject):
                 self._persist(color_hex=hex_color)
                 self._emit(self.result, "color", True, f"Colour {hex_color.upper()}")
             else:
-                self._persist(color_hex=hex_color)      # keep the choice even if the write failed
+                # Never persist a colour the headset did not receive: saved
+                # settings, UI and hardware would all disagree, and the next
+                # launch would "restore" a state the device never had. Keep the
+                # stored colour and snap the UI back to it.
+                stored = self.store.read().get("color_hex") if self.store else None
+                h = fx.normalize_hex(stored) if isinstance(stored, str) else None
+                self._emit(self.color, h or self._default_color)
 
     def _w_set_sidetone(self, on: bool):
         self._touched["side-on"] = time.monotonic()

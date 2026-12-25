@@ -30,15 +30,9 @@ systemctl --user daemon-reload
 
 # Enable services
 systemctl --user enable hidpp-daemon.service
-systemctl --user enable razer-mute-watcher.service
-systemctl --user enable razer-volume-daemon.service
-systemctl --user enable razer-sidetone-daemon.service
 
 # Start services
 systemctl --user start hidpp-daemon.service
-systemctl --user start razer-mute-watcher.service
-systemctl --user start razer-volume-daemon.service
-systemctl --user start razer-sidetone-daemon.service
 echo "    Systemd user services installed and started"
 
 # 3. D-Bus service files
@@ -78,8 +72,8 @@ echo "[7/7] Verifying installation..."
 echo "  - Udev rules:"
 ls -la /etc/udev/rules.d/99-*-barracuda.rules /etc/udev/rules.d/99-*-mouse.rules 2>/dev/null || true
 echo "  - Systemd services:"
-systemctl --user is-enabled hidpp-daemon.service razer-mute-watcher.service razer-volume-daemon.service razer-sidetone-daemon.service 2>/dev/null || true
-systemctl --user is-active hidpp-daemon.service razer-mute-watcher.service razer-volume-daemon.service razer-sidetone-daemon.service 2>/dev/null || true
+systemctl --user is-enabled hidpp-daemon.service 2>/dev/null || true
+systemctl --user is-active hidpp-daemon.service 2>/dev/null || true
 echo "  - D-Bus service:"
 ls -la "$USER_HOME/.local/share/dbus-1/services/" 2>/dev/null || true
 echo "  - Desktop entries:"

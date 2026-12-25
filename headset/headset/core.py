@@ -70,13 +70,14 @@ def set_eq(mode_str: str):
     dev = device.find_hidraw()
     device.send_output(dev, protocol.build_set(0x13, bytes([mode])))
 
-def get_eq() -> str:
-    """Get current EQ mode as string."""
+def get_eq() -> str | None:
+    """Get current EQ mode as string. None when the read fails — callers must
+    not treat "unknown" as a mode."""
     buf = _read_property(0x13)
     if buf and len(buf) >= 14:
         val = buf[13]
         return REVERSE_EQ_MODES.get(val, f"0x{val:02X}")
-    return "unknown"
+    return None
 
 def set_lights_off():
     dev = device.find_hidraw()
@@ -86,12 +87,13 @@ def set_lights_on():
     dev = device.find_hidraw()
     device.send_output(dev, protocol.build_set(0x40, bytes([0x0C])))
 
-def get_lights_state() -> bool:
-    """Reads Property 0x40 to see if lights are on."""
+def get_lights_state() -> bool | None:
+    """Reads Property 0x40 to see if lights are on. None when the read fails —
+    False is a real state and must not stand in for a failed read."""
     buf = _read_property(0x40)
     if buf and len(buf) >= 14 and buf[10] == 0x40:
         return buf[13] != 0x00
-    return False
+    return None
 
 def set_sidetone(on: bool):
     dev = device.find_hidraw()
@@ -142,15 +144,18 @@ def set_color(r: int, g: int, b: int):
     payload = protocol.build_set(0x0F, bytes([0x01, 0x01, 0x01, 0x01, 0x00, 0x00, r, g, b]))
     device.send_output(dev, payload)
 
-def get_link_state() -> int:
-    """Reads Property 0x20. Returns 1 for 2.4GHz, 0 for Bluetooth."""
+def get_link_state() -> int | None:
+    """Reads Property 0x20. Returns 1 for 2.4GHz, 0 for Bluetooth. None when the
+    read fails — 1 used to stand in for a failure, which made an unresponsive
+    headset look online on 2.4 GHz."""
     buf = _read_property(0x20)
     if buf and len(buf) >= 14 and buf[10] == 0x20:
         return buf[13]
-    return 1
+    return None
 
-def get_firmware_version() -> str:
-    """Reads Property 0x03 (DEVICE_INFO) for firmware version."""
+def get_firmware_version() -> str | None:
+    """Reads Property 0x03 (DEVICE_INFO) for firmware version. None when the
+    read fails — "Unknown" used to pass through as if it were a real version."""
     buf = _read_property(0x03)
     if buf and len(buf) >= 20:
         # Firmware version typically in bytes 13-16 or similar
@@ -163,4 +168,4 @@ def get_firmware_version() -> str:
             return f"{major}.{minor}.{patch}.{build}"
         except Exception:
             return f"0x{buf[13:17].hex()}"
-    return "Unknown"
+    return None

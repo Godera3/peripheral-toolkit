@@ -5,8 +5,13 @@ Persisted user settings for the Barracuda X Chroma toolkit.
 
 Stored as JSON in ~/.config/barracuda-gui.json. The headset does not keep
 these values itself, so whatever writes a setting is also the component that
-re-applies it on the next start — the GUI on launch, the sidetone daemon on
-boot.
+re-applies it on the next start — the GUI on launch, the Barracuda service
+(sidetone auto mode) on boot.
+
+This module is the canonical settings schema: keys, defaults, clamping and
+the sidetone_mode vocabulary ("auto" | "on" | "off") all live here. Other
+components (the GUI backend, the service) call load()/save() rather than
+editing the JSON themselves.
 
 Keys written by the current GUI:
     sidetone_volume  int    0-100, absent until the user picks one
