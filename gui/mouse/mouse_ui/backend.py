@@ -141,12 +141,14 @@ def _is_charging(st) -> bool:
 
 
 def norm_dpi(args) -> int:
+    # The daemon's GetDPI dict carries dpi_x/dpi_y (live) plus default_x/default_y
+    # (stored). Show the live value; fall back to a generic "dpi" spelling.
     for a in args:
         a = maybe_json(a)
         if isinstance(a, (list, tuple)) and a:
             a = a[0]
         if isinstance(a, dict):
-            a = _first(a, ("dpi", "value", "current"))
+            a = _first(a, ("dpi_x", "dpi", "value", "current", "default_x"))
         n = _num(a)
         if n is not None:
             return int(round(n))
@@ -175,6 +177,8 @@ def norm_mode(args) -> str:
             return "host"
         if "onboard" in s or "on-board" in s or "device" in s or "hardware" in s:
             return "onboard"
+        if "unknown" in s:
+            return "unknown"          # the daemon says this before it has read the device
         n = _num(v)
         v = n if n is not None else None
     if isinstance(v, bool):
@@ -191,7 +195,15 @@ def norm_profiles(args) -> list[Profile]:
         active_idx = int(_num(args[1]))
     if isinstance(v, dict):
         active_idx = _first(v, ("active", "active_profile", "current"), active_idx)
-        v = _first(v, ("profiles", "items"), list(v.values()))
+        listed = _first(v, ("profiles", "items"), None)
+        if listed is None:
+            # This daemon only reports the active index, not a slot list.
+            # Surface exactly that one card instead of inventing profile slots.
+            if active_idx is not None:
+                idx = int(_num(active_idx) or 0)
+                return [Profile(idx, f"Profile {idx + 1}", None, None, True, v)]
+            return []
+        v = listed
     out = []
     for i, p in enumerate(v or []):
         p = maybe_json(p)
@@ -244,7 +256,18 @@ def norm_buttons(args):
     container = copy.deepcopy(v)
     entries: list[ButtonEntry] = []
     seen_labels: set[str] = set()
-    if isinstance(v, dict) and not any(isinstance(x, (dict, list, tuple)) for x in v.values()):
+    if isinstance(v, dict) and isinstance(v.get("map"), (list, tuple)):
+        # Daemon shape: {"count": n, "map": [code, ...]} — one raw code per
+        # physical button, positional. The daemon exposes no name table, so the
+        # code is shown as-is and the write echoes the same list back.
+        for i, code in enumerate(v["map"]):
+            key = ZONES[i] if i < len(ZONES) else f"extra{i}"
+            label = ZONE_NAMES.get(key, f"Button {i + 1}")
+            tok = _num(code)
+            entries.append(ButtonEntry(key, label,
+                                       str(int(tok)) if tok is not None else _disp(code),
+                                       code))
+    elif isinstance(v, dict) and not any(isinstance(x, (dict, list, tuple)) for x in v.values()):
         items = [(str(k), val) for k, val in v.items()]
         for i, (k, val) in enumerate(items):
             entries.append(ButtonEntry(_zone_for(k, i), k, _disp(val), val))
@@ -338,7 +361,7 @@ class Backend(QObject):
     battery = pyqtSignal(int, bool)          # percent, charging
     dpi = pyqtSignal(int)
     presets = pyqtSignal(list)
-    mode = pyqtSignal(str)                   # 'onboard' | 'host'
+    mode = pyqtSignal(str)                   # 'onboard' | 'host' | 'unknown'
     profiles = pyqtSignal(list)              # [Profile]
     buttons = pyqtSignal(list)               # [ButtonEntry]
     info = pyqtSignal(dict)
@@ -552,6 +575,7 @@ class DBusBackend(Backend):
         self._buttons_container = None
         self._buttons_entries: list[ButtonEntry] = []
         self._buttons_wire = "json"
+        self._dpi_payload: dict = {}
         self._mode_style = "lower"       # how GetMode spelled its value
         self._mode_numeric = False
         self._watchers: set = set()
@@ -711,6 +735,13 @@ class DBusBackend(Backend):
             arg = QDBusArgument()
             arg.add(int(v), _META[sig])
             return arg
+        if sig == "ai" and isinstance(v, (list, tuple)):
+            out = []
+            for x in v:
+                if isinstance(x, bool) or not isinstance(x, (int, float)):
+                    raise BackendError(f"{method}: non-integer element in array — write refused")
+                out.append(int(x))
+            return out
         if sig == "as" and isinstance(v, (list, tuple)):
             return [str(x) for x in v]
         raise BackendError(f"{method}: cannot marshal D-Bus type '{sig}' safely — write refused")
@@ -719,11 +750,15 @@ class DBusBackend(Backend):
     def refresh(self):
         self._read("GetDeviceInfo", lambda a: self.info.emit(norm_info(a)))
         self._read("GetBattery", self._on_battery)
-        self._read("GetDPI", lambda a: self.dpi.emit(norm_dpi(a)))
+        self._read("GetDPI", self._on_dpi)
         self._read("GetDPIPresets", lambda a: self.presets.emit(norm_presets(a)))
         self._read("GetMode", self._on_mode)
         self._read("GetProfiles", lambda a: self.profiles.emit(norm_profiles(a)))
         self._read("GetButtons", self._on_buttons)
+
+    def _on_dpi(self, a):
+        self._dpi_payload = a[0] if a and isinstance(a[0], dict) else {}
+        self.dpi.emit(norm_dpi(a))
 
     def _on_battery(self, a):
         self.battery.emit(*norm_battery(a))
@@ -744,19 +779,31 @@ class DBusBackend(Backend):
 
     # ── writes ──
     def _write(self, op, args, ok_msg, then=None):
-        def ok(_r):
+        def ok(a):
+            # Every daemon write returns a bool; False means the device refused.
+            if a and a[0] is False:
+                self.result.emit(op, False, "Device refused the write")
+                return
             self.result.emit(op, True, ok_msg)
             if then:
                 then()
         self._call(op, args, ok, lambda e: self.result.emit(op, False, e))
 
+    def _lod(self):
+        """LOD for DPI writes: the value the daemon last reported, default 2."""
+        lod = self._dpi_payload.get("lod")
+        return int(lod) if isinstance(lod, (int, float)) and not isinstance(lod, bool) else 2
+
     def set_dpi(self, value):
-        self._write("SetDPI", (int(value),), f"{int(value)} DPI (live)",
-                    lambda: self._read("GetDPI", lambda a: self.dpi.emit(norm_dpi(a))))
+        self._write("SetDPI", (int(value), self._lod()), f"{int(value)} DPI (live)",
+                    lambda: self._read("GetDPI", self._on_dpi))
 
     def set_dpi_persistent(self, value):
-        self._write("SetDPIPersistent", (int(value),), f"{int(value)} DPI saved to the mouse",
-                    lambda: self._read("GetDPI", lambda a: self.dpi.emit(norm_dpi(a))))
+        # The daemon leaves the mouse in host mode here; host-mode DPI is live,
+        # not written to an onboard profile sector (that path is not decoded).
+        self._write("SetDPIPersistent", (int(value), self._lod()),
+                    f"{int(value)} DPI set (host mode)",
+                    lambda: self._read("GetDPI", self._on_dpi))
 
     def set_mode(self, mode):
         ins = self._methods.get("SetMode", ([], []))[0]
@@ -776,12 +823,22 @@ class DBusBackend(Backend):
                     lambda: self._read("GetProfiles", lambda a: self.profiles.emit(norm_profiles(a))))
 
     def _button_payload(self, entries):
-        container = rebuild_container(self._buttons_container, entries)
         ins = self._methods.get("SetButtonMap", ([], []))[0]
+        if ins == ["ai"]:
+            codes = []
+            for e in entries:
+                tok = action_of(e.raw)
+                if isinstance(tok, bool) or not isinstance(tok, (int, float)):
+                    raise BackendError(f"button {e.key}: code {tok!r} is not numeric — write refused")
+                codes.append(int(tok))
+            if not codes:
+                raise BackendError("button map is empty — write refused")
+            return codes
         if ins == ["s"]:
+            container = rebuild_container(self._buttons_container, entries)
             return container if isinstance(container, str) else json.dumps(container)
-        raise BackendError(f"SetButtonMap takes D-Bus type {ins}; only a text (JSON) payload is "
-                           "supported, so the map was not written")
+        raise BackendError(f"SetButtonMap takes D-Bus type {ins}; only int arrays (ai) or text (JSON) "
+                           "payloads are supported, so the map was not written")
 
     def payload_preview(self, entries):
         try:
