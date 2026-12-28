@@ -17,3 +17,5 @@ headset/captures/pcapng/*.pcapng
 *.pkg
 decode.py
 
+*.bak
+*.backup.*
