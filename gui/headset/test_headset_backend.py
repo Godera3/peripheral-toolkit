@@ -135,3 +135,77 @@ def test_adapter_json_fallback_roundtrip(tmp_path):
 def test_sidetone_mode_fit(old, new, want):
     ad = B.SettingsAdapter(memory=True)
     assert ad._fit("sidetone_mode", old, new) == want
+
+
+# ── live hardware EQ events (earcup button) ─────────────────────────────────
+
+@pytest.mark.parametrize("byte,mode", [(0x07, "game"), (0x08, "music"),
+                                       (0x09, "movie"), (0xFF, "custom")])
+def test_norm_eq_maps_hardware_bytes(byte, mode):
+    # The property values are NOT 0-based indices: 0x09 is movie, and the old
+    # branch would have answered "unknown" for every real value.
+    assert B.norm_eq(byte) == mode
+
+
+def test_norm_eq_legacy_index_still_works():
+    # Old settings files could store the EQ as an index 0..3.
+    assert B.norm_eq(1) == "music"
+    assert B.norm_eq(42) is None
+
+
+class _Recorder:
+    """Stands in for _emit so tests never need a running event loop."""
+
+    def __init__(self):
+        self.calls = []
+
+    def __call__(self, sig, *args):
+        self.calls.append((sig, args))
+
+
+def _backend_with_recorder():
+    b = B.HeadsetBackend(demo=B.DemoCore())
+    rec = _Recorder()
+    b._emit = rec
+    return b, rec
+
+
+def test_eq_event_applies_hardware_change():
+    b, rec = _backend_with_recorder()
+    b._eq = "movie"
+    b._w_eq_event(0x08)                       # earcup button -> music
+    assert b._eq == "music"
+    # PyQt6 hands out a fresh bound object per access, so compare with ==
+    assert any(sig == b.eq_mode and args == ("music",) for sig, args in rec.calls)
+    # and the status strip confirms it, the way a GUI write does
+    assert any(sig == b.result and args[0] == "eq" for sig, args in rec.calls)
+
+
+def test_eq_event_dedups_repeated_broadcasts():
+    # The device re-broadcasts the same state ~every 2 s; only real changes
+    # may emit.
+    b, rec = _backend_with_recorder()
+    b._eq = "music"
+    b._w_eq_event(0x08)
+    b._w_eq_event(0x08)
+    b._w_eq_event(0x08)
+    assert rec.calls == []
+
+
+def test_eq_event_respects_write_grace():
+    # A notification that raced a just-made GUI choice must not win.
+    import time
+    b, rec = _backend_with_recorder()
+    b._eq = "music"
+    b._touched["eq"] = time.monotonic()
+    b._w_eq_event(0x07)                       # stale "game" report
+    assert b._eq == "music"
+    assert rec.calls == []
+
+
+def test_eq_event_ignores_unknown_byte():
+    b, rec = _backend_with_recorder()
+    b._eq = "music"
+    b._w_eq_event(0x42)
+    assert b._eq == "music"
+    assert rec.calls == []

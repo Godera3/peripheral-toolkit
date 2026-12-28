@@ -8,13 +8,19 @@ other thread, so a mistake fails loudly instead of freezing the window.
 
 Because the exact signatures in core.py are not guaranteed, the adapter is
 introspecting and fail-closed:
-  * only the documented function names are callable (allow-list); the blocking
-    `listen_events()` loop and anything else are unreachable;
+  * only the documented function names are callable (allow-list); nothing else
+    in core is ever reached;
   * each setter's argument style (bool / int / str, index vs name) is read from
     `inspect.signature`; a setter it cannot map safely is marked "unsupported"
     and never called;
   * return values go through tolerant normalisers (dict / tuple / int / object).
 The Device page prints the resulting contract, so a wrong guess is visible.
+
+Hardware-side changes (earcup buttons) arrive as unsolicited `0x02` reports the
+instant they happen. A dedicated reader thread picks those up and hands them
+through the same worker queue — state changes still happen on ONE thread — so
+the UI flips within milliseconds instead of waiting for the slow poll. The poll
+stays as a fallback.
 
 Drags (colour, sidetone level) are coalesced by key and rate-limited, so only
 the latest value reaches the hardware.
@@ -22,11 +28,13 @@ the latest value reaches the hardware.
 
 from __future__ import annotations
 
+import glob
 import importlib
 import inspect
 import json
 import os
 import random
+import select
 import sys
 import tempfile
 import threading
@@ -38,6 +46,12 @@ from PyQt6.QtCore import QObject, QTimer, pyqtSignal
 from . import fx
 
 EQ_ORDER = fx.EQ_MODES                       # game, music, movie, custom
+
+# The headset broadcasts unsolicited 0x02 reports; the EQ property is 0x13 and
+# its preset values are NOT 0-based indices (mirrors core.EQ_MODES):
+EQ_PROP = 0x13
+EQ_BYTES = {0x07: "game", 0x08: "music", 0x09: "movie", 0xFF: "custom"}
+_VIDPID = "0003:00001532:00000574"           # Razer Barracuda X Chroma dongle
 
 READS = ("get_battery_detailed", "get_eq", "get_lights_state", "get_sidetone_volume",
          "get_link_state", "get_firmware_version")
@@ -227,8 +241,12 @@ def norm_eq(raw):
     if isinstance(v, str):
         s = v.strip().lower()
         return next((m for m in EQ_ORDER if m in s), None)
-    if isinstance(v, int) and not isinstance(v, bool) and 0 <= v < len(EQ_ORDER):
-        return EQ_ORDER[v]
+    if isinstance(v, int) and not isinstance(v, bool):
+        m = EQ_BYTES.get(v)                    # hardware preset value (0x07/08/09/FF)
+        if m is not None:
+            return m
+        if 0 <= v < len(EQ_ORDER):             # legacy index format from old settings
+            return EQ_ORDER[v]
     return None
 
 
@@ -732,6 +750,22 @@ def load_backend():
                        + ("; " + "; ".join(notes) if notes else ""))
 
 
+# ═════════════════════════════ hardware event listener ═════════════════════════════
+
+
+def _find_hidraw_node():
+    """Same discovery as headset.device.find_hidraw, kept local so the reader
+    thread never depends on the GUI's import path being wired up."""
+    for path in glob.glob("/sys/class/hidraw/hidraw*/device/uevent"):
+        try:
+            with open(path) as f:
+                if _VIDPID in f.read():
+                    return "/dev/" + path.split("/")[-3]
+        except OSError:
+            continue
+    return None
+
+
 # ═════════════════════════════ demo core ═════════════════════════════
 
 
@@ -845,6 +879,8 @@ class HeadsetBackend(QObject):
         self._fail_at: dict = {}
         self._last_error = ""
         self._dead = False
+        self._listener_stop = threading.Event()
+        self._listener_thread = None
         # GUI-thread snapshot for pages that are built after the first signals
         self.snap = {"online": None, "detail": "connecting", "pct": None, "charging": False,
                      "eq": None, "lights": None, "color": demo_color if self.is_demo else default_color,
@@ -902,6 +938,7 @@ class HeadsetBackend(QObject):
 
     def shutdown(self):
         self._dead = True
+        self._listener_stop.set()
         self._t_link.stop()
         self._t_slow.stop()
         self.worker.stop()
@@ -978,6 +1015,12 @@ class HeadsetBackend(QObject):
         self._publish_stored()
         self._emit(self.report, self._make_report())
         self._w_sync_all()
+        if not self.is_demo:
+            # Real-time path: the headset broadcasts its state as unsolicited
+            # reports, so earcup-button changes reach the UI in milliseconds.
+            self._listener_thread = threading.Thread(target=self._listener_loop,
+                                                    name="headset-listen", daemon=True)
+            self._listener_thread.start()
 
     def _w_refresh(self):
         if self.adapter is None:
@@ -1129,6 +1172,50 @@ class HeadsetBackend(QObject):
             elif state == "error":
                 self._go_offline(val)
                 return
+
+    # ── live hardware events ──
+    def _listener_loop(self):
+        """Dedicated reader thread. The headset broadcasts its state as
+        unsolicited 0x02 reports — an earcup button press lands within
+        milliseconds, and the device also re-broadcasts ~every 2 s, so all
+        dedup happens downstream. This thread only decodes frames and pushes
+        jobs into the worker queue; it never touches backend state itself."""
+        while not self._dead and not self._listener_stop.is_set():
+            node = _find_hidraw_node()
+            if node is None:
+                self._listener_stop.wait(2.0)
+                continue
+            try:
+                fd = os.open(node, os.O_RDONLY | os.O_NONBLOCK)
+            except OSError:
+                self._listener_stop.wait(2.0)
+                continue
+            try:
+                while not self._dead and not self._listener_stop.is_set():
+                    ready, _, _ = select.select([fd], [], [], 0.5)
+                    if not ready:
+                        continue
+                    try:
+                        data = os.read(fd, 64)
+                    except BlockingIOError:
+                        continue
+                    except OSError:
+                        break                       # node vanished: re-discover
+                    if len(data) >= 14 and data[0] == 0x02 and data[10] == EQ_PROP:
+                        self.worker.submit("eq-event", self._w_eq_event, data[13])
+            finally:
+                os.close(fd)
+
+    def _w_eq_event(self, byte: int):
+        """An unsolicited EQ report arrived — the earcup button just changed the
+        mode. Same dedup and write-grace rules as the poll path, so a stale
+        notification can never overwrite a setting the user just made."""
+        mode = EQ_BYTES.get(byte)
+        if mode is None or mode == self._eq or self._recent("eq"):
+            return
+        self._eq = mode
+        self._emit(self.eq_mode, mode)
+        self._emit(self.result, "eq", True, f"Headset: sound profile {fx.EQ_LABELS.get(mode, mode)}")
 
     # ── writing ──
     def _write(self, op: str, name: str, *values) -> bool:
