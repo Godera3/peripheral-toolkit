@@ -149,7 +149,9 @@ def ladder_fill(frac: float, n: int):
 # Illustrative shapes for the tile glyphs only. The headset applies its own tuning;
 # these are NOT measured responses and are never labelled in dB.
 
-EQ_MODES = ("game", "music", "movie", "custom")
+# Tile order follows the earcup button's physical cycle (music → custom → game
+# → movie → music), so the selection highlight walks the grid in visual order.
+EQ_MODES = ("music", "custom", "game", "movie")
 EQ_LABELS = {"game": "Game", "music": "Music", "movie": "Movie", "custom": "Custom"}
 EQ_BLURB = {
     "game": "Clarity and presence",

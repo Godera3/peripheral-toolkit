@@ -17,6 +17,13 @@ Notable changes to the toolkit. Older history lives in the git log.
   byte would have mapped to "unknown". Now mapped via an explicit value table,
   with the legacy index format kept as a fallback for old settings files.
 
+### Changed
+- **EQ tile order now matches the earcup button's physical cycle** (music →
+  custom → game → movie → music) instead of the arbitrary game/music/movie/custom
+  layout, so the selection highlight walks the 2×2 grid in visual order. Legacy
+  settings files that stored the EQ as an index keep decoding against the frozen
+  pre-reorder order.
+
 ### Added
 - Contract tests for the hardware byte mapping, event dedup, write-grace and
   unknown-byte handling (`gui/headset/test_headset_backend.py`).

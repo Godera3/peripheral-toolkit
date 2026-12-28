@@ -45,7 +45,10 @@ from PyQt6.QtCore import QObject, QTimer, pyqtSignal
 
 from . import fx
 
-EQ_ORDER = fx.EQ_MODES                       # game, music, movie, custom
+EQ_ORDER = fx.EQ_MODES                       # tile order: music, custom, game, movie
+# Old settings files stored the EQ as an index into the pre-reorder order; keep
+# it frozen so legacy values keep decoding the way they were written.
+EQ_LEGACY_ORDER = ("game", "music", "movie", "custom")
 
 # The headset broadcasts unsolicited 0x02 reports; the EQ property is 0x13 and
 # its preset values are NOT 0-based indices (mirrors core.EQ_MODES):
@@ -245,8 +248,8 @@ def norm_eq(raw):
         m = EQ_BYTES.get(v)                    # hardware preset value (0x07/08/09/FF)
         if m is not None:
             return m
-        if 0 <= v < len(EQ_ORDER):             # legacy index format from old settings
-            return EQ_ORDER[v]
+        if 0 <= v < len(EQ_LEGACY_ORDER):     # legacy index format from old settings
+            return EQ_LEGACY_ORDER[v]
     return None
 
 

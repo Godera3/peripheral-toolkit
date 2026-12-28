@@ -148,7 +148,9 @@ def test_norm_eq_maps_hardware_bytes(byte, mode):
 
 
 def test_norm_eq_legacy_index_still_works():
-    # Old settings files could store the EQ as an index 0..3.
+    # Old settings files could store the EQ as an index 0..3 in the PRE-reorder
+    # order (game, music, movie, custom) — must not shift with the tile order.
+    assert B.norm_eq(0) == "game"
     assert B.norm_eq(1) == "music"
     assert B.norm_eq(42) is None
 
